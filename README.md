@@ -1,6 +1,8 @@
 # macIsland
 
-A personal native macOS notch utility with a minimal monochrome interface and a color battery indicator. Current version: **0.7.21**.
+A personal native macOS notch utility with a minimal monochrome interface and a color battery indicator. Current version: **0.7.24**.
+
+The menu shows the running version and build. **Check for Updates…** compares it with the app bundle on disk and tells you when a newer local build is ready to reopen.
 
 ## Run
 
@@ -10,7 +12,7 @@ Home is the default tab. Click **Connect Calendar** there and approve the macOS 
 
 ## Features
 
-- Home: today's date and a vertical, rolling three-hour Calendar timeline, with ongoing/overlapping events and all-day summaries.
+- Home: today's date and a scrollable Calendar timeline for the current day, with ongoing/overlapping events and all-day summaries.
 - Focus: 15-minute, 30-minute, and one-hour presets; pause/reset and persisted timer state.
 - Shelf: drag a file over the island to reveal the shelf; retain up to 20 original file/folder paths.
 - Music: artwork, playback, seeking, shuffle/repeat, Favorite, Add to Library, and a silver-white transition ribbon.

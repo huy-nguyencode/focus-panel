@@ -179,22 +179,22 @@ struct CameraPane: View {
                         if camera.loading { ProgressView().controlSize(.small) }
                         else {
                             Text(camera.message ?? "Your quick mirror")
-                                .font(.system(size: 11)).foregroundStyle(.gray).multilineTextAlignment(.center)
+                                .font(IslandType.body).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center).lineSpacing(3)
                             Button("Open camera") { camera.connect() }
-                                .font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
+                                .font(IslandType.action).foregroundStyle(accent)
                         }
                     }.padding(16)
                 }
-            }.frame(height: 188).clipShape(RoundedRectangle(cornerRadius: 14))
+            }.frame(height: 186).clipShape(RoundedRectangle(cornerRadius: 14))
             HStack(spacing: 5) {
                 Circle().fill(camera.running ? IslandPalette.accent : IslandPalette.secondary).frame(width: 4, height: 4)
-                Text(camera.running ? "Mirror · Camera on" : "Camera off").font(.system(size: 9)).foregroundStyle(.gray)
+                Text(camera.running ? "Mirror · Camera on" : "Camera off").font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
                 Spacer()
                 if camera.running {
                     Button("Turn off") { camera.setVisible(false) }
-                        .font(.system(size: 9)).foregroundStyle(accent)
+                        .font(IslandType.action).foregroundStyle(accent)
                 }
-            }.frame(height: 14)
+            }.frame(height: 16)
         }.frame(height: 210)
     }
 }

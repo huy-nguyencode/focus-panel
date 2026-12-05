@@ -26,7 +26,7 @@ struct ClipboardStore {
     mutating func record(_ text: String, types: Set<String> = []) {
         guard types.isDisjoint(with: Self.excludedTypes),
               text.utf8.count <= Self.maximumBytes,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+              text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }) else { return }
         entries.removeAll { $0.text == text }
         entries.insert(ClipboardEntry(id: UUID(), text: text, date: Date()), at: 0)
         if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
@@ -110,7 +110,7 @@ struct ClipboardPane: View {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(.gray)
                         TextField("Search copies", text: $clipboard.query)
-                            .textFieldStyle(.plain).font(.system(size: 11)).accessibilityLabel("Search clipboard history")
+                            .textFieldStyle(.plain).font(IslandType.body).accessibilityLabel("Search clipboard history")
                         Button { clipboard.clear() } label: {
                             Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(.gray).frame(width: 22, height: 24)
                         }.help("Clear history").accessibilityLabel("Clear clipboard history").disabled(clipboard.entries.isEmpty)
@@ -118,11 +118,7 @@ struct ClipboardPane: View {
                     if clipboard.filtered.isEmpty {
                         VStack(spacing: 5) {
                             Text(clipboard.query.isEmpty ? "Copy something to get started" : "No matching copies")
-                                .font(.system(size: 11)).foregroundStyle(.gray)
-                            if clipboard.query.isEmpty {
-                                Text("Copied text appears here automatically")
-                                    .font(.system(size: 9)).foregroundStyle(.gray.opacity(0.7))
-                            }
+                                .font(IslandType.body).foregroundStyle(IslandPalette.secondary)
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ScrollView {
@@ -130,7 +126,7 @@ struct ClipboardPane: View {
                                 ForEach(clipboard.filtered) { entry in
                                     Button { clipboard.copy(entry) } label: {
                                         HStack(spacing: 9) {
-                                            Text(entry.preview).font(.system(size: 11)).lineLimit(2)
+                                            Text(entry.preview).font(IslandType.body).lineSpacing(2).lineLimit(2)
                                                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                                             Image(systemName: clipboard.copiedID == entry.id ? "checkmark" : "doc.on.doc")
                                                 .font(.system(size: 11)).foregroundStyle(clipboard.copiedID == entry.id ? accent : .gray)

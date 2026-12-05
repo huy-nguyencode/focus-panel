@@ -15,8 +15,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Focus Panel</string>
 <key>CFBundleDisplayName</key><string>Focus Panel</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.7.21</string>
-<key>CFBundleVersion</key><string>50</string>
+<key>CFBundleShortVersionString</key><string>0.7.24</string>
+<key>CFBundleVersion</key><string>53</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppleEventsUsageDescription</key><string>Show the current Apple Music track and let you control playback, favorite songs, and add songs to your library when you click those controls.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Show your upcoming calendar events in the island. The app does not create, edit, or delete events.</string>

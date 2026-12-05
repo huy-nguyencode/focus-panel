@@ -312,6 +312,8 @@ final class MusicController: ObservableObject {
     @Published private(set) var commandPending = false
     var trackTransition: ((TimeInterval) -> Void)?
     private var leadInWork: DispatchWorkItem?
+    private var scheduledTrackID = ""
+    private var scheduledEnd = Date.distantPast
     private var anticipatedTrackID = ""
     private var transitionVisibleUntil = Date.distantPast
     private var shuffleFeedback = MusicControlFeedback<Bool>()
@@ -643,14 +645,21 @@ final class MusicController: ObservableObject {
     }
 
     private func scheduleLeadIn() {
-        leadInWork?.cancel()
-        leadInWork = nil
         guard playing, !trackID.isEmpty, repeatMode != .one,
               Date().timeIntervalSince(lastManualTransport) > 8,
               anticipatedTrackID != trackID,
-              let delay = MusicTransitionTiming.leadInDelay(duration: duration, position: position) else { return }
+              let delay = MusicTransitionTiming.leadInDelay(duration: duration, position: position) else {
+            leadInWork?.cancel()
+            leadInWork = nil
+            return
+        }
         let expectedID = trackID
         let expectedEnd = Date().addingTimeInterval(max(0, duration - position))
+        if leadInWork != nil, scheduledTrackID == trackID,
+           abs(expectedEnd.timeIntervalSince(scheduledEnd)) < 0.5 { return }
+        leadInWork?.cancel()
+        scheduledTrackID = trackID
+        scheduledEnd = expectedEnd
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.playing, self.trackID == expectedID,
                   Date() < expectedEnd.addingTimeInterval(2),
@@ -692,8 +701,8 @@ struct MusicPane: View {
             HStack(spacing: 12) {
                 SongArtworkView(trackID: music.trackID, artwork: music.artwork).equatable()
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(music.title).font(.system(size: 13, weight: .medium)).lineLimit(1).help(music.title)
-                    Text(music.artist.isEmpty ? music.album : music.artist).font(.system(size: 11)).foregroundStyle(.gray).lineLimit(1)
+                    Text(music.title).font(IslandType.title).lineLimit(1).help(music.title)
+                    Text(music.artist.isEmpty ? music.album : music.artist).font(IslandType.caption).foregroundStyle(IslandPalette.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 1) {
                     Button { music.command("favorite") } label: {
@@ -752,19 +761,19 @@ struct MusicPane: View {
                     .accessibilityLabel("Repeat").accessibilityValue(music.repeatMode.label)
             }
             HStack(spacing: 8) {
-                Text(music.elapsedText).frame(width: 28, alignment: .leading)
+                Text(music.elapsedText).frame(minWidth: 34, alignment: .leading)
                 MusicSeekBar(music: music)
-                Text(music.durationText).frame(width: 28, alignment: .trailing)
-            }.font(.system(size: 9)).monospacedDigit().foregroundStyle(.gray)
+                Text(music.durationText).frame(minWidth: 34, alignment: .trailing)
+            }.font(IslandType.time).foregroundStyle(IslandPalette.secondary)
         }.frame(height: 138)
     }
 
     private func emptyState(_ title: String, detail: String, action: String, perform: @escaping () -> Void) -> some View {
         VStack(spacing: 9) {
-            Text(title).font(.system(size: 13, weight: .medium))
-            Text(detail).font(.system(size: 10)).foregroundStyle(.gray).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(IslandType.title)
+            Text(detail).font(IslandType.body).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             Button(action, action: perform)
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
+                .font(IslandType.action).foregroundStyle(accent)
                 .padding(.horizontal, 13).padding(.vertical, 7)
                 .background(accent.opacity(0.09), in: Capsule())
         }.frame(maxWidth: .infinity, maxHeight: .infinity)

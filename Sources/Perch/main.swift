@@ -561,13 +561,13 @@ struct IslandView: View {
             if model.editingTimer {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(validMinutes == nil ? "Enter 1–1,440 whole minutes" : "Custom duration")
-                        .font(.system(size: 10)).foregroundStyle(PerchTheme.muted)
+                        .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                     HStack(spacing: 6) {
                         TextField("15", text: $customMinutes)
-                            .textFieldStyle(.plain).font(.system(size: 30, weight: .light)).monospacedDigit()
-                            .frame(width: 85).focused($minutesFocused)
+                            .textFieldStyle(.plain).font(IslandType.countdown).tracking(-0.5)
+                            .frame(width: 96).focused($minutesFocused)
                             .accessibilityLabel("Duration in minutes").onSubmit { saveMinutes() }
-                        Text("min").foregroundStyle(PerchTheme.muted)
+                        Text("min").font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                         Spacer()
                         Button { model.editingTimer = false } label: {
                             Image(systemName: "xmark").frame(width: 28, height: 30)
@@ -583,11 +583,11 @@ struct IslandView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.phase == .finished ? "Complete" : model.phase == .running ? "Focusing" : model.phase == .paused ? "Paused" : "Focus timer")
-                        .font(.system(size: 10)).foregroundStyle(PerchTheme.muted)
+                        .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                         .lineLimit(1).fixedSize(horizontal: false, vertical: true)
                         .contentTransition(.opacity)
                     Button { customMinutes = String(model.duration); model.editTimer() } label: {
-                        Text(model.timeText).font(.system(size: 32, weight: .light)).monospacedDigit().tracking(-0.8)
+                        Text(model.timeText).font(IslandType.countdown).tracking(-0.5)
                             .contentTransition(.numericText(countsDown: true))
                             .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.timeText)
                     }
@@ -616,7 +616,7 @@ struct IslandView: View {
             HStack(spacing: 6) {
                 ForEach([15, 30, 60], id: \.self) { minutes in
                     Button { model.chooseDuration(minutes); model.editingTimer = false } label: {
-                        Text(minutes == 60 ? "1 hour" : "\(minutes) min").font(.system(size: 10, weight: .medium))
+                        Text(minutes == 60 ? "1 hour" : "\(minutes) min").font(IslandType.action)
                             .foregroundStyle(model.duration == minutes ? accent : PerchTheme.muted)
                             .frame(maxWidth: .infinity).frame(height: 25)
                             .background {
@@ -632,8 +632,8 @@ struct IslandView: View {
     var shelf: some View {
         VStack(spacing: 9) {
             HStack {
-                Text(model.files.isEmpty ? "Keep something close" : "\(model.files.count) on your shelf")
-                    .font(.system(size: 11)).foregroundStyle(PerchTheme.muted)
+                Text(model.files.isEmpty ? "File shelf" : "\(model.files.count) on your shelf")
+                    .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                 Spacer()
                 Button { model.pickFiles() } label: {
                     Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(accent).frame(width: 24, height: 22)
@@ -642,8 +642,8 @@ struct IslandView: View {
             if model.files.isEmpty {
                 VStack(spacing: 7) {
                     Image(systemName: "tray").font(.system(size: 22, weight: .ultraLight)).foregroundStyle(accent.opacity(0.8))
-                    Text("Drop files here").font(.system(size: 11))
-                    Text("Originals stay where they are.").font(.system(size: 10)).foregroundStyle(PerchTheme.muted)
+                    Text("Drop files here").font(IslandType.title)
+                    Text("Originals stay where they are.").font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.045), style: StrokeStyle(lineWidth: 0.5, dash: [3, 4])))
@@ -654,7 +654,7 @@ struct IslandView: View {
                             HStack(spacing: 8) {
                                 Image(nsImage: model.fileIcon(for: url)).resizable().frame(width: 22, height: 22)
                                 Button { model.openFile(url) } label: {
-                                    Text(url.lastPathComponent).font(.system(size: 11)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(url.lastPathComponent).font(IslandType.body).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                                 }.help(url.path)
                                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
                                     Image(systemName: "folder").foregroundStyle(PerchTheme.muted).frame(width: 20, height: 24)
@@ -681,6 +681,7 @@ final class IslandPanel: NSPanel {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let runningRelease = ReleaseVersion(Bundle.main.infoDictionary)
     let model = IslandModel()
     var panel: IslandPanel!
     private let windowAnimator = IslandWindowAnimator()
@@ -715,6 +716,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Open panel", action: #selector(show), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "Toggle Pin", action: #selector(pin), keyEquivalent: "p").target = self
         menu.addItem(withTitle: "Preview music transition", action: #selector(previewMusicTransition), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Running version " + (runningRelease?.label ?? "unknown"), action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q").target = self
         statusItem.menu = menu
@@ -776,6 +780,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func pin() { model.pinned.toggle(); show() }
     @objc func previewMusicTransition() { model.showMusicTransition() }
     @objc func quit() { NSApp.terminate(nil) }
+    @objc func checkForUpdates() {
+        let alert = NSAlert()
+        alert.messageText = "Running version " + (runningRelease?.label ?? "unknown")
+        alert.informativeText = runningRelease?.status(onDisk: Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist"))
+            ?? "Couldn’t read the running version."
+        alert.addButton(withTitle: "Done")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
 
 }
 

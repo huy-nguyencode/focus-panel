@@ -12,9 +12,8 @@ private final class CalendarWorker: @unchecked Sendable {
         store.requestFullAccessToEvents { granted, _ in completion(granted) }
     }
 
-    func read(start: Date) -> [CalendarItem] {
+    func read(day: DateInterval) -> [CalendarItem] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
-        let day = CalendarTimeline.day(containing: start)
         let start = day.start
         let end = day.end
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
@@ -34,9 +33,8 @@ private final class CalendarWorker: @unchecked Sendable {
 @MainActor
 final class CalendarController: ObservableObject {
     @Published private(set) var openingRevision = 0
-    @Published private(set) var now = Date() {
-        didSet { if CalendarTimeline.day(containing: oldValue) != CalendarTimeline.day(containing: now) { updateLayout() } }
-    }
+    @Published private(set) var now = Date()
+    private(set) lazy var day = CalendarTimeline.day(containing: now)
     private(set) var placements: [CalendarPlacement] = []
     private(set) var allDayEvents: [CalendarItem] = []
     @Published private(set) var events: [CalendarItem] = [] { didSet { updateLayout() } }
@@ -128,6 +126,11 @@ final class CalendarController: ObservableObject {
     func refresh() {
         guard visible else { return }
         now = Date()
+        let currentDay = CalendarTimeline.day(containing: now)
+        if currentDay != day {
+            day = currentDay
+            updateLayout()
+        }
         let status = EKEventStore.authorizationStatus(for: .event)
         let nextAuthorized = status == .fullAccess
         let nextDenied = status == .denied || status == .restricted
@@ -136,21 +139,20 @@ final class CalendarController: ObservableObject {
         guard authorized else { if !events.isEmpty { events = [] }; return }
         guard visible else { return }
         guard !refreshing else { refreshAgain = true; return }
-        let day = CalendarTimeline.day(containing: now)
+        let day = self.day
         guard fetchedDay != day || now.timeIntervalSince(lastFetch) >= 120 else { return }
         let revision = visibilityRevision
         lastFetch = now
         fetchedDay = day
         refreshing = true
         if events.isEmpty && !loading { loading = true }
-        let start = now
         queue.async { [weak self, worker] in
-            let events = autoreleasepool { worker.read(start: start) }
+            let events = autoreleasepool { worker.read(day: day) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.refreshing = false
                 if self.loading { self.loading = false }
-                if self.visible && revision == self.visibilityRevision && CalendarTimeline.day(containing: self.now) == day && EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+                if self.visible && revision == self.visibilityRevision && self.day == day && EKEventStore.authorizationStatus(for: .event) == .fullAccess {
                     if self.events != events { self.events = events }
                 } else {
                     if EKEventStore.authorizationStatus(for: .event) != .fullAccess { self.authorized = false }
@@ -162,7 +164,6 @@ final class CalendarController: ObservableObject {
     }
 
     private func updateLayout() {
-        let day = CalendarTimeline.day(containing: now)
         placements = CalendarTimeline.placements(events, start: day.start, height: CalendarTimeline.dayHeight(day), window: day.duration)
         allDayEvents = events.filter(\.allDay)
     }
@@ -179,32 +180,32 @@ final class CalendarController: ObservableObject {
 struct HubPane: View {
     @ObservedObject var calendar: CalendarController
     private let accent = IslandPalette.accent
-    private var day: DateInterval { CalendarTimeline.day(containing: calendar.now) }
+    private var day: DateInterval { calendar.day }
     private var timelineHeight: CGFloat { CalendarTimeline.dayHeight(day) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(calendar.now, format: .dateTime.weekday(.wide))
-                        .font(.system(size: 10)).foregroundStyle(.gray)
+                        .font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
                     Text(calendar.now, format: .dateTime.month(.wide).day().year())
-                        .font(.system(size: 19, weight: .light)).lineLimit(1)
+                        .font(IslandType.date).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 Spacer()
                 if calendar.loading { ProgressView().controlSize(.mini) }
                 Button { calendar.openCalendar() } label: {
                     Image(systemName: "calendar").font(.system(size: 14)).foregroundStyle(accent).frame(width: 28, height: 32)
                 }.help("Open Apple Calendar").accessibilityLabel("Open Apple Calendar")
-            }.frame(height: 36)
+            }.frame(height: 40)
             if calendar.authorized {
                 HStack(spacing: 6) {
-                    Text("TODAY").font(.system(size: 8, weight: .semibold)).tracking(1).foregroundStyle(.gray)
+                    Text("Today").font(IslandType.action).foregroundStyle(IslandPalette.secondary)
                     Spacer(minLength: 0)
                     let allDay = calendar.allDayEvents
                     if !allDay.isEmpty {
                         Text("All day · " + allDay.map(\.title).joined(separator: ", "))
-                            .font(.system(size: 9)).foregroundStyle(.gray).lineLimit(1)
+                            .font(IslandType.caption).foregroundStyle(IslandPalette.secondary).lineLimit(1)
                             .help(allDay.map(\.title).joined(separator: "\n"))
                     }
                 }.frame(height: 16)
@@ -239,12 +240,12 @@ struct HubPane: View {
                 VStack(spacing: 10) {
                     Image(systemName: "calendar.badge.clock").font(.system(size: 25, weight: .ultraLight)).foregroundStyle(accent)
                     Text(calendar.denied ? "Calendar access is off" : "Your day, close by")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(IslandType.title)
                     Text(calendar.denied ? "Enable Focus Panel in System Settings → Privacy & Security → Calendars." : "Connect Apple Calendar to see upcoming events. macOS requests full calendar access; this panel only reads events.")
-                        .font(.system(size: 10)).foregroundStyle(.gray).multilineTextAlignment(.center)
+                        .font(IslandType.caption).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center).lineSpacing(3)
                     Button(calendar.denied ? "Open Settings" : "Connect Calendar") {
                         if calendar.denied { calendar.openSettings() } else { calendar.connect() }
-                    }.font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
+                    }.font(IslandType.action).foregroundStyle(accent)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(accent.opacity(0.1), in: Capsule()).disabled(calendar.loading)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -261,8 +262,8 @@ struct HubPane: View {
                     let time = day.start.addingTimeInterval(Double(index) * 3600)
                     HStack(spacing: 8) {
                         Text(time, format: .dateTime.hour().minute())
-                            .font(.system(size: 9)).monospacedDigit().foregroundStyle(.gray)
-                            .frame(width: 45, alignment: .trailing)
+                            .font(IslandType.time).foregroundStyle(IslandPalette.secondary)
+                            .frame(width: 49, alignment: .trailing)
                         Rectangle().fill(.white.opacity(0.07)).frame(height: 0.5)
                     }.frame(height: 12).offset(y: max(0, min(timelineHeight - 12, y - 6)))
                 }
@@ -274,13 +275,13 @@ struct HubPane: View {
                         HStack(spacing: 6) {
                             Capsule().fill(color).frame(width: 2)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.event.title).font(.system(size: 10, weight: .medium)).lineLimit(item.height >= 48 ? 2 : 1)
-                                if item.height >= 42 {
+                                Text(item.event.title).font(IslandType.action).lineLimit(item.height >= 48 ? 2 : 1)
+                                if item.height >= 54 {
                                     Text(item.event.start, format: .dateTime.hour().minute())
-                                        .font(.system(size: 8)).foregroundStyle(.gray)
+                                        .font(IslandType.time).foregroundStyle(IslandPalette.secondary)
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        }.padding(6)
+                        }.padding(.horizontal, 6).padding(.vertical, 4)
                             .frame(width: max(1, width - 3), height: max(1, item.height - 2), alignment: .topLeading)
                             .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(0.2), lineWidth: 0.5))
@@ -292,14 +293,13 @@ struct HubPane: View {
                 }
                 if placements.isEmpty {
                     VStack(spacing: 5) {
-                        Text("Nothing scheduled").font(.system(size: 12))
-                        Text("Today is clear").font(.system(size: 10)).foregroundStyle(.gray)
+                        Text("Nothing scheduled").font(IslandType.title)
                     }.frame(width: max(0, geometry.size.width - 57), height: timelineHeight)
                         .offset(x: 57)
                 }
                 HStack(spacing: 4) {
                     Text(calendar.now, format: .dateTime.hour().minute())
-                        .font(.system(size: 9, weight: .semibold)).monospacedDigit()
+                        .font(IslandType.time)
                         .frame(width: 49, alignment: .trailing)
                         .background(.black)
                     Circle().fill(accent).frame(width: 5, height: 5)
