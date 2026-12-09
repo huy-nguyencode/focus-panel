@@ -163,35 +163,76 @@ private struct MirrorPreview: NSViewRepresentable {
     static func dismantleNSView(_ view: MirrorPreviewView, coordinator: ()) { view.preview.session = nil }
 }
 
+private typealias CameraViewState<Value> = SwiftUI.State<Value>
+
 struct CameraPane: View {
     @ObservedObject var camera: CameraController
-    private let accent = IslandPalette.accent
+    @CameraViewState private var ringLight = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let accent = IslandPalette.cameraAccent
+    private let warmLight = Color(red: 1.0, green: 0.96, blue: 0.88)
+
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.035))
+                RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.04))
                 if camera.running, let session = camera.session {
                     MirrorPreview(session: session)
                         .accessibilityLabel("Mirrored camera preview")
                 } else {
                     VStack(spacing: 10) {
-                        Image(systemName: "camera").font(.system(size: 25, weight: .light)).foregroundStyle(accent)
+                        Image(systemName: "camera").font(.system(size: 25, weight: .regular)).foregroundStyle(accent)
+                            .shadow(color: accent.opacity(0.35), radius: 8)
                         if camera.loading { ProgressView().controlSize(.small) }
                         else {
                             Text(camera.message ?? "Your quick mirror")
                                 .font(IslandType.body).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center).lineSpacing(3)
                             Button("Open camera") { camera.connect() }
                                 .font(IslandType.action).foregroundStyle(accent)
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(accent.opacity(0.14), in: Capsule())
+                                .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.6))
                         }
                     }.padding(16)
                 }
-            }.frame(height: 186).clipShape(RoundedRectangle(cornerRadius: 14))
-            HStack(spacing: 5) {
-                Circle().fill(camera.running ? IslandPalette.accent : IslandPalette.secondary).frame(width: 4, height: 4)
+            }
+            .frame(height: 186)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                if camera.running && ringLight {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(warmLight, lineWidth: 10)
+                        .shadow(color: warmLight.opacity(0.85), radius: 10)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                } else {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(.white.opacity(0.08), lineWidth: 0.6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: ringLight)
+            HStack(spacing: 6) {
+                Circle().fill(camera.running ? IslandPalette.successMint : IslandPalette.secondary).frame(width: 5, height: 5)
+                    .shadow(color: camera.running ? IslandPalette.successMint.opacity(0.6) : .clear, radius: 3)
                 Text(camera.running ? "Mirror · Camera on" : "Camera off").font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
                 Spacer()
                 if camera.running {
-                    Button("Turn off") { camera.setVisible(false) }
+                    Button {
+                        ringLight.toggle()
+                        IslandHaptics.perform()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: ringLight ? "sun.max.fill" : "sun.max")
+                                .font(.system(size: 9))
+                            Text("Ring light")
+                                .font(IslandType.time)
+                        }
+                        .foregroundStyle(ringLight ? IslandPalette.focusGlow : IslandPalette.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(ringLight ? IslandPalette.focusGlow.opacity(0.16) : .white.opacity(0.04), in: Capsule())
+                    }.help(ringLight ? "Turn off ring light" : "Turn on warm ring light")
+                    Button("Turn off") { ringLight = false; camera.setVisible(false) }
                         .font(IslandType.action).foregroundStyle(accent)
                 }
             }.frame(height: 16)

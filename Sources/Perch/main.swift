@@ -24,6 +24,7 @@ final class IslandModel: ObservableObject {
     private var tabDragInitialIndex: Int?
     private var suppressTabClickUntil = Date.distantPast
     @Published var musicPlaying = false
+    @Published var musicTint: Color = IslandPalette.musicAccent
     @Published var musicTransitionUntil = Date.distantPast
     @Published var musicTransitionActive = false
     @Published var musicTransitionDuration: TimeInterval = 5
@@ -37,6 +38,7 @@ final class IslandModel: ObservableObject {
         didSet { if phase != oldValue { configureTicker() } }
     }
     @Published var remaining: TimeInterval = 15 * 60
+    @Published var celebrationStarted: Date?
     @Published var battery: Int? = nil
     @Published var charging = false
     @Published var files: [URL] = []
@@ -67,8 +69,10 @@ final class IslandModel: ObservableObject {
             phase = .paused
         }
         music.playbackChanged = { [weak self] playing in self?.musicPlaying = playing }
+        music.themeChanged = { [weak self] tint in self?.musicTint = tint }
         music.trackTransition = { [weak self] duration in self?.showMusicTransition(duration: duration) }
         musicPlaying = music.playing
+        musicTint = music.themeColor
         updatePower()
         configureTicker()
         let power = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
@@ -171,7 +175,10 @@ final class IslandModel: ObservableObject {
         suppressTabClickUntil = Date().addingTimeInterval(0.25)
         let target = TabOrder.destination(initialIndex: initialIndex, translation: translation)
         let updated = TabOrder.moving(id, to: target, in: tabOrder)
-        if updated != tabOrder { tabOrder = updated }
+        if updated != tabOrder {
+            tabOrder = updated
+            IslandHaptics.perform(.alignment)
+        }
     }
 
     func finishTabDrag() {
@@ -195,9 +202,22 @@ final class IslandModel: ObservableObject {
         guard (1...1440).contains(minutes) else { return }
         duration = minutes
         UserDefaults.standard.set(minutes, forKey: "duration")
+        IslandHaptics.perform()
         reset()
     }
+    func extendTimer(minutes: Int) {
+        guard minutes > 0 else { return }
+        celebrationStarted = nil
+        remaining = Double(minutes * 60)
+        deadline = Date().addingTimeInterval(remaining)
+        phase = .running
+        UserDefaults.standard.set(deadline, forKey: "deadline")
+        UserDefaults.standard.removeObject(forKey: "paused")
+        IslandHaptics.perform()
+    }
     func toggleTimer() {
+        celebrationStarted = nil
+        IslandHaptics.perform()
         if phase == .running {
             remaining = max(0, deadline?.timeIntervalSinceNow ?? remaining)
             deadline = nil
@@ -213,6 +233,7 @@ final class IslandModel: ObservableObject {
         }
     }
     func reset() {
+        celebrationStarted = nil
         deadline = nil; phase = .ready; remaining = Double(duration * 60)
         UserDefaults.standard.removeObject(forKey: "deadline")
         UserDefaults.standard.removeObject(forKey: "paused")
@@ -223,7 +244,9 @@ final class IslandModel: ObservableObject {
             if remaining <= 0 {
                 phase = .finished; self.deadline = nil
                 UserDefaults.standard.removeObject(forKey: "deadline")
+                celebrationStarted = Date()
                 NSSound(named: "Glass")?.play()
+                IslandHaptics.perform(.levelChange)
                 tab = 0; setExpanded(true)
             }
         }
@@ -296,8 +319,52 @@ struct QuietButtonStyle: ButtonStyle {
     }
 }
 
+struct FocusCelebrationBurst: View {
+    let started: Date
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let duration = 2.4
+
+    var body: some View {
+        if !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                let elapsed = timeline.date.timeIntervalSince(started)
+                if elapsed >= 0 && elapsed <= duration {
+                    Canvas { context, size in
+                        let progress = elapsed / duration
+                        let center = CGPoint(x: size.width * 0.5, y: size.height * 0.45)
+                        let colors: [Color] = [
+                            IslandPalette.focusAccent,
+                            IslandPalette.focusGlow,
+                            IslandPalette.favoriteGold,
+                            IslandPalette.homeAccent,
+                            IslandPalette.clipboardAccent,
+                            IslandPalette.musicAccent
+                        ]
+                        for i in 0..<18 {
+                            let angle = (Double(i) / 18.0) * .pi * 2 + Double(i % 3) * 0.22
+                            let speed = 42.0 + Double((i * 19) % 45)
+                            let ease = 1 - pow(1 - progress, 3)
+                            let x = center.x + cos(angle) * speed * ease
+                            let y = center.y + sin(angle) * speed * ease * 0.6 + progress * progress * 14
+                            let fade = max(0, 1 - pow(progress, 1.8))
+                            let radius = max(1.2, (3.2 - Double(i % 3) * 0.6) * (1 - progress * 0.4))
+                            let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                            var particle = context
+                            particle.opacity = fade * 0.9
+                            particle.fill(Path(ellipseIn: rect), with: .color(colors[i % colors.count]))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+}
+
 struct IslandView: View {
     @ViewState private var customMinutes = ""
+    @ViewState private var batteryHovered = false
     @FocusState private var minutesFocused: Bool
     private var validMinutes: Int? {
         guard let minutes = Int(customMinutes.trimmingCharacters(in: .whitespaces)), (1...1440).contains(minutes) else { return nil }
@@ -317,6 +384,7 @@ struct IslandView: View {
     let idleHeight: CGFloat
     let pixelSize: CGFloat
     private let accent = PerchTheme.accent
+    private var activeAccent: Color { IslandPalette.tabAccent(for: model.tab, musicTint: model.musicTint) }
     private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78) }
 
     var body: some View {
@@ -357,16 +425,16 @@ struct IslandView: View {
                         if model.phase == .paused {
                             Image(systemName: "pause.fill").font(.system(size: 7, weight: .medium))
                         }
-                        Text(model.timeText).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        Text(model.timeText).font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
                             .contentTransition(.numericText(countsDown: true))
                     }
-                    .foregroundStyle(accent.opacity(model.phase == .paused ? 0.6 : 0.85))
+                    .foregroundStyle(model.phase == .paused ? accent.opacity(0.6) : IslandPalette.focusGlow.opacity(0.95))
                     .opacity(Double(pow(1 - model.reveal, 2)))
                     .frame(width: 64, height: topHeight)
                     .accessibilityHidden(true)
                 }
                 if model.musicPlaying {
-                    PlaybackEqualizer(isPlaying: model.musicPlaying && !model.expanded)
+                    PlaybackEqualizer(isPlaying: model.musicPlaying && !model.expanded, tint: model.musicTint)
                         .opacity(Double(pow(1 - model.reveal, 2)))
                         .frame(width: 32, height: topHeight)
                 }
@@ -396,9 +464,12 @@ struct IslandView: View {
                     Spacer(minLength: 0)
                     batteryStatus
                     Spacer(minLength: 0)
-                    Button { model.pinned.toggle() } label: {
+                    Button {
+                        model.pinned.toggle()
+                        IslandHaptics.perform()
+                    } label: {
                         Image(systemName: model.pinned ? "pin.fill" : "pin")
-                            .foregroundStyle(model.pinned ? accent : PerchTheme.muted)
+                            .foregroundStyle(model.pinned ? activeAccent : PerchTheme.muted)
                             .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                             .frame(width: 26, height: 28)
                     }.help(model.pinned ? "Unpin panel" : "Keep panel open")
@@ -436,11 +507,34 @@ struct IslandView: View {
         }
         .frame(width: model.presentationWidth, height: model.presentationHeight, alignment: .top)
         .background {
-            Color.black.opacity(model.hasCompactActivity || model.expanded || model.morphing ? 1 : 0)
+            ZStack {
+                // Keep pure black at the top notch seam, then lift into a softer obsidian-glass body.
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.14),
+                        .init(color: Color(white: 0.085), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                RadialGradient(
+                    colors: [
+                        activeAccent.opacity(0.14 * Double(model.reveal)),
+                        activeAccent.opacity(0.04 * Double(model.reveal)),
+                        .clear
+                    ],
+                    center: .bottom,
+                    startRadius: 8,
+                    endRadius: 230
+                )
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: activeAccent)
+            }
+            .opacity(model.hasCompactActivity || model.expanded || model.morphing ? 1 : 0)
         }
         .overlay(alignment: .bottom) {
             if model.musicTransitionActive {
-                MusicTransitionGlow(until: model.musicTransitionUntil, duration: model.musicTransitionDuration)
+                MusicTransitionGlow(until: model.musicTransitionUntil, duration: model.musicTransitionDuration, tint: model.musicTint)
                     .frame(height: 12)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
@@ -448,7 +542,22 @@ struct IslandView: View {
         .clipShape(LiquidIslandShape(reveal: reduceMotion ? (model.expanded ? 1 : 0) : model.reveal))
         .overlay {
             LiquidIslandShape(reveal: reduceMotion ? (model.expanded ? 1 : 0) : model.reveal)
-                .stroke(model.dropTarget ? accent.opacity(0.75) : Color.white.opacity(0.07 * Double(model.reveal)), lineWidth: 0.5)
+                .stroke(
+                    model.dropTarget
+                        ? AnyShapeStyle(IslandPalette.shelfAccent.opacity(0.85))
+                        : AnyShapeStyle(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .white.opacity(0.10 * Double(model.reveal)), location: 0.45),
+                                    .init(color: activeAccent.opacity(0.28 * Double(model.reveal)), location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        ),
+                    lineWidth: model.dropTarget ? 1.2 : 0.75
+                )
                 .mask { Rectangle().padding(.top, 1) }
                 .allowsHitTesting(false)
         }
@@ -498,7 +607,7 @@ struct IslandView: View {
     }
 
     private var batteryStatus: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             if let level = model.battery {
                 HStack(spacing: 1.5) {
                     ZStack(alignment: .leading) {
@@ -514,39 +623,48 @@ struct IslandView: View {
                     }.frame(width: 24, height: 12)
                     Capsule().fill(PerchTheme.muted.opacity(0.5)).frame(width: 1.5, height: 4)
                 }
-                Text("\(level)%").font(.system(size: 10, weight: .medium)).monospacedDigit()
+                Text("\(level)%").font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(batteryGradient(level))
             } else {
                 Image(systemName: "powerplug.fill").font(.system(size: 10))
-                Text("AC").font(.system(size: 10, weight: .medium))
+                Text("AC").font(.system(size: 10, weight: .semibold, design: .rounded))
             }
         }
         .foregroundStyle(PerchTheme.muted)
-        .padding(.horizontal, 8).frame(height: 22)
-        .background(.white.opacity(0.035), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.045), lineWidth: 0.5))
+        .padding(.horizontal, 6).frame(height: 22)
+        .background(batteryHovered ? .white.opacity(0.06) : .clear, in: Capsule())
+        .onHover { batteryHovered = $0 }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: batteryHovered)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.battery.map { "Battery \($0) percent, \(model.charging ? "connected to power" : "on battery")" } ?? "External power")
         .help(model.battery.map { "\($0)% · \(model.charging ? "Connected to power" : "On battery")" } ?? "External power")
     }
 
     func tabButton(_ title: String, index: Int) -> some View {
-        Button { model.selectTab(index) } label: {
+        let tint = IslandPalette.tabAccent(for: index, musicTint: model.musicTint)
+        let selected = model.tab == index
+        let dragging = model.draggedTab == index
+        return Button { model.selectTab(index) } label: {
             Image(systemName: index == 5 ? "camera" : index == 4 ? "house" : index == 0 ? "timer" : index == 1 ? "tray" : index == 2 ? "music.note" : "doc.on.clipboard")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(model.tab == index ? PerchTheme.text : PerchTheme.muted)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? tint : PerchTheme.muted)
                 .frame(width: 26, height: 28)
                 .background {
-                    if model.tab == index {
-                        Capsule().fill(.white.opacity(0.07)).matchedGeometryEffect(id: "tab", in: selection)
+                    if selected {
+                        Capsule()
+                            .fill(tint.opacity(0.16))
+                            .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.6))
+                            .matchedGeometryEffect(id: "tab", in: selection)
                     }
                 }
                 .overlay {
-                    if model.draggedTab == index {
-                        Capsule().strokeBorder(accent.opacity(0.65), lineWidth: 0.8)
+                    if dragging {
+                        Capsule().strokeBorder(tint.opacity(0.85), lineWidth: 1)
                     }
                 }
-                .opacity(model.draggedTab == index ? 0.7 : 1)
+                .scaleEffect(reduceMotion ? 1 : (dragging ? 1.14 : 1))
+                .shadow(color: dragging ? tint.opacity(0.4) : .clear, radius: 6)
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: dragging)
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 5, coordinateSpace: .named("viewTabs"))
@@ -556,97 +674,175 @@ struct IslandView: View {
         )
         .help(title + " · Drag to reorder").accessibilityLabel(title)
     }
+
     var focus: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if model.editingTimer {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(validMinutes == nil ? "Enter 1–1,440 whole minutes" : "Custom duration")
-                        .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
-                    HStack(spacing: 6) {
-                        TextField("15", text: $customMinutes)
-                            .textFieldStyle(.plain).font(IslandType.countdown).tracking(-0.5)
-                            .frame(width: 96).focused($minutesFocused)
-                            .accessibilityLabel("Duration in minutes").onSubmit { saveMinutes() }
-                        Text("min").font(IslandType.caption).foregroundStyle(PerchTheme.muted)
-                        Spacer()
-                        Button { model.editingTimer = false } label: {
-                            Image(systemName: "xmark").frame(width: 28, height: 30)
-                        }.accessibilityLabel("Cancel").keyboardShortcut(.cancelAction)
-                        Button { saveMinutes() } label: {
-                            Image(systemName: "checkmark").frame(width: 34, height: 34)
-                                .background(accent.opacity(0.12), in: Circle())
-                        }.disabled(validMinutes == nil).accessibilityLabel("Set timer")
-                    }
-                }.frame(height: 58)
-                .task { await Task.yield(); minutesFocused = true }
-            } else {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.phase == .finished ? "Complete" : model.phase == .running ? "Focusing" : model.phase == .paused ? "Paused" : "Focus timer")
-                        .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
-                        .lineLimit(1).fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.opacity)
-                    Button { customMinutes = String(model.duration); model.editTimer() } label: {
-                        Text(model.timeText).font(IslandType.countdown).tracking(-0.5)
-                            .contentTransition(.numericText(countsDown: true))
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.timeText)
-                    }
-                    .help("Set a custom timer")
-                    .accessibilityLabel("Set custom timer, " + model.timeText)
-                }
-                Spacer(minLength: 0)
-                Button { model.reset() } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 11)).foregroundStyle(PerchTheme.muted).frame(width: 26, height: 32)
-                }.help("Reset timer")
-                Button { model.toggleTimer() } label: {
-                    ZStack {
-                        Circle().fill(accent.opacity(0.12)).frame(width: 34, height: 34)
-                        Circle().stroke(accent.opacity(0.15), lineWidth: 1).frame(width: 34, height: 34)
-                        Circle().trim(from: 0, to: min(1, max(0, model.progress)))
-                            .stroke(accent.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90)).frame(width: 34, height: 34)
-                            .animation(reduceMotion ? nil : .linear(duration: 0.5), value: model.progress)
-                        Image(systemName: model.phase == .running ? "pause.fill" : "play.fill")
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
-                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-                    }
-                }.help(model.phase == .running ? "Pause timer" : "Start timer")
-            }.frame(height: 58)
-            }
-            HStack(spacing: 6) {
-                ForEach([15, 30, 60], id: \.self) { minutes in
-                    Button { model.chooseDuration(minutes); model.editingTimer = false } label: {
-                        Text(minutes == 60 ? "1 hour" : "\(minutes) min").font(IslandType.action)
-                            .foregroundStyle(model.duration == minutes ? accent : PerchTheme.muted)
-                            .frame(maxWidth: .infinity).frame(height: 25)
-                            .background {
-                                if model.duration == minutes {
-                                    Capsule().fill(accent.opacity(0.09)).matchedGeometryEffect(id: "duration", in: selection)
-                                }
+        let focusTint = IslandPalette.focusAccent
+        let focusGlow = IslandPalette.focusGlow
+        return ZStack {
+            VStack(alignment: .leading, spacing: 9) {
+                if model.editingTimer {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(validMinutes == nil ? "Enter 1–1,440 whole minutes" : "Custom duration")
+                            .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
+                        HStack(spacing: 6) {
+                            TextField("15", text: $customMinutes)
+                                .textFieldStyle(.plain).font(IslandType.countdown).tracking(-0.5)
+                                .frame(width: 96).focused($minutesFocused)
+                                .accessibilityLabel("Duration in minutes").onSubmit { saveMinutes() }
+                            Text("min").font(IslandType.caption).foregroundStyle(PerchTheme.muted)
+                            Spacer()
+                            Button { model.editingTimer = false } label: {
+                                Image(systemName: "xmark").frame(width: 28, height: 30)
+                            }.accessibilityLabel("Cancel").keyboardShortcut(.cancelAction)
+                            Button { saveMinutes() } label: {
+                                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(focusTint)
+                                    .frame(width: 34, height: 34)
+                                    .background(focusTint.opacity(0.18), in: Circle())
+                            }.disabled(validMinutes == nil).accessibilityLabel("Set timer")
+                        }
+                    }.frame(height: 58)
+                    .task { await Task.yield(); minutesFocused = true }
+                } else if model.phase == .finished {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(focusGlow)
+                                Text("Session complete!")
+                                    .font(IslandType.title)
+                                    .foregroundStyle(IslandPalette.text)
                             }
-                    }.disabled(model.phase == .running || model.phase == .paused)
+                            Text("Nice work — take a breath or keep going.")
+                                .font(IslandType.caption)
+                                .foregroundStyle(PerchTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                        Button { model.extendTimer(minutes: 5) } label: {
+                            Text("+5m")
+                                .font(IslandType.action)
+                                .foregroundStyle(focusGlow)
+                                .padding(.horizontal, 10).frame(height: 28)
+                                .background(focusGlow.opacity(0.16), in: Capsule())
+                        }.help("Add 5 more minutes")
+                        Button { model.toggleTimer() } label: {
+                            Text("Again")
+                                .font(IslandType.action)
+                                .foregroundStyle(focusTint)
+                                .padding(.horizontal, 11).frame(height: 28)
+                                .background(focusTint.opacity(0.18), in: Capsule())
+                                .overlay(Capsule().strokeBorder(focusTint.opacity(0.35), lineWidth: 0.6))
+                        }.help("Restart \(model.duration)-minute focus session")
+                    }.frame(height: 58)
+                } else {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                if model.phase == .running {
+                                    Circle()
+                                        .fill(focusTint)
+                                        .frame(width: 5, height: 5)
+                                        .shadow(color: focusTint.opacity(0.8), radius: 3)
+                                }
+                                Text(model.phase == .running ? "Focusing" : model.phase == .paused ? "Paused" : "Focus timer")
+                                    .font(IslandType.caption)
+                                    .foregroundStyle(model.phase == .running ? focusGlow : PerchTheme.muted)
+                                    .lineLimit(1).fixedSize(horizontal: false, vertical: true)
+                                    .contentTransition(.opacity)
+                            }
+                            Button { customMinutes = String(model.duration); model.editTimer() } label: {
+                                Text(model.timeText)
+                                    .font(IslandType.countdown).tracking(-0.5)
+                                    .foregroundStyle(
+                                        model.phase == .running
+                                            ? AnyShapeStyle(LinearGradient(colors: [IslandPalette.text, focusGlow], startPoint: .leading, endPoint: .trailing))
+                                            : AnyShapeStyle(IslandPalette.text)
+                                    )
+                                    .contentTransition(.numericText(countsDown: true))
+                                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.timeText)
+                            }
+                            .help("Set a custom timer")
+                            .accessibilityLabel("Set custom timer, " + model.timeText)
+                        }
+                        Spacer(minLength: 0)
+                        Button { IslandHaptics.perform(); model.reset() } label: {
+                            Image(systemName: "arrow.counterclockwise").font(.system(size: 11, weight: .medium)).foregroundStyle(PerchTheme.muted).frame(width: 26, height: 32)
+                        }.help("Reset timer")
+                        Button { model.toggleTimer() } label: {
+                            ZStack {
+                                Circle().fill(focusTint.opacity(0.16)).frame(width: 36, height: 36)
+                                Circle().stroke(focusTint.opacity(0.22), lineWidth: 1.5).frame(width: 36, height: 36)
+                                Circle().trim(from: 0, to: min(1, max(0, model.progress)))
+                                    .stroke(
+                                        LinearGradient(colors: [focusTint, focusGlow], startPoint: .topLeading, endPoint: .bottomTrailing),
+                                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                                    )
+                                    .rotationEffect(.degrees(-90)).frame(width: 36, height: 36)
+                                    .animation(reduceMotion ? nil : .linear(duration: 0.5), value: model.progress)
+                                Image(systemName: model.phase == .running ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(focusGlow)
+                                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            }
+                        }.help(model.phase == .running ? "Pause timer" : "Start timer")
+                    }.frame(height: 58)
                 }
+                HStack(spacing: 6) {
+                    ForEach([15, 30, 60], id: \.self) { minutes in
+                        let active = model.duration == minutes
+                        Button { model.chooseDuration(minutes); model.editingTimer = false } label: {
+                            Text(minutes == 60 ? "1 hour" : "\(minutes) min").font(IslandType.action)
+                                .foregroundStyle(active ? focusGlow : PerchTheme.muted)
+                                .frame(maxWidth: .infinity).frame(height: 25)
+                                .background {
+                                    if active {
+                                        Capsule().fill(focusTint.opacity(0.16))
+                                            .overlay(Capsule().strokeBorder(focusTint.opacity(0.28), lineWidth: 0.5))
+                                            .matchedGeometryEffect(id: "duration", in: selection)
+                                    }
+                                }
+                        }.disabled(model.phase == .running || model.phase == .paused)
+                    }
+                }
+            }
+            if let celebrationStarted = model.celebrationStarted {
+                FocusCelebrationBurst(started: celebrationStarted)
             }
         }.frame(height: PerchTheme.focusHeight)
     }
+
     var shelf: some View {
-        VStack(spacing: 9) {
+        let shelfTint = IslandPalette.shelfAccent
+        return VStack(spacing: 9) {
             HStack {
                 Text(model.files.isEmpty ? "File shelf" : "\(model.files.count) on your shelf")
                     .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                 Spacer()
                 Button { model.pickFiles() } label: {
-                    Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(accent).frame(width: 24, height: 22)
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(shelfTint).frame(width: 24, height: 22)
+                        .background(shelfTint.opacity(0.14), in: Circle())
                 }.help("Add files or folders")
             }
             if model.files.isEmpty {
                 VStack(spacing: 7) {
-                    Image(systemName: "tray").font(.system(size: 22, weight: .ultraLight)).foregroundStyle(accent.opacity(0.8))
-                    Text("Drop files here").font(IslandType.title)
-                    Text("Originals stay where they are.").font(IslandType.caption).foregroundStyle(PerchTheme.muted)
+                    Image(systemName: model.dropTarget ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(shelfTint.opacity(model.dropTarget ? 1 : 0.88))
+                        .scaleEffect(reduceMotion ? 1 : (model.dropTarget ? 1.16 : 1))
+                        .shadow(color: shelfTint.opacity(model.dropTarget ? 0.5 : 0.2), radius: 8)
+                        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: model.dropTarget)
+                    Text(model.dropTarget ? "Release to pin here" : "Drop files here")
+                        .font(IslandType.title)
+                    Text("Originals stay right where they are.")
+                        .font(IslandType.caption).foregroundStyle(PerchTheme.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.045), style: StrokeStyle(lineWidth: 0.5, dash: [3, 4])))
+                    .background(model.dropTarget ? shelfTint.opacity(0.10) : .white.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(
+                                model.dropTarget ? shelfTint.opacity(0.75) : shelfTint.opacity(0.22),
+                                style: StrokeStyle(lineWidth: model.dropTarget ? 1.2 : 0.7, dash: [4, 4])
+                            )
+                    )
             } else {
                 ScrollView {
                     VStack(spacing: 4) {
@@ -657,13 +853,14 @@ struct IslandView: View {
                                     Text(url.lastPathComponent).font(IslandType.body).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                                 }.help(url.path)
                                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                                    Image(systemName: "folder").foregroundStyle(PerchTheme.muted).frame(width: 20, height: 24)
+                                    Image(systemName: "folder").foregroundStyle(shelfTint.opacity(0.85)).frame(width: 20, height: 24)
                                 }.help("Reveal in Finder")
                                 Button { model.remove(url) } label: {
-                                    Image(systemName: "xmark").font(.system(size: 9)).foregroundStyle(PerchTheme.muted).frame(width: 20, height: 24)
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(PerchTheme.muted).frame(width: 20, height: 24)
                                 }.help("Remove from shelf")
                             }.padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
+                                .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.05), lineWidth: 0.5))
                                 .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 4)))
                                 .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
                         }

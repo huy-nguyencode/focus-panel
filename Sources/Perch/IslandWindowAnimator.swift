@@ -163,6 +163,7 @@ final class IslandWindowAnimator: NSObject {
 
 struct PlaybackEqualizer: View {
     let isPlaying: Bool
+    var tint: Color = IslandPalette.musicAccent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -173,7 +174,7 @@ struct PlaybackEqualizer: View {
                     let wave = 0.5 + 0.5 * sin(time * (4.2 + Double(index) * 0.45) + Double(index) * 1.7)
                     let height = reduceMotion || !isPlaying ? [5.0, 10, 13, 7][index] : 3 + 10 * wave
                     let rect = CGRect(x: Double(index) * 3.7, y: (size.height - height) / 2, width: 2, height: height)
-                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(IslandPalette.accent.opacity(0.85)))
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(tint.opacity(0.92)))
                 }
             }
         }
@@ -186,6 +187,7 @@ struct PlaybackEqualizer: View {
 struct MusicTransitionGlow: View {
     let until: Date
     var duration: TimeInterval = 5
+    var tint: Color = IslandPalette.musicAccent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -199,7 +201,7 @@ struct MusicTransitionGlow: View {
                 }
                 let fade = reduceMotion ? 0.75 : smooth(elapsed / 0.5) * smooth(remaining / 1)
                 let phase = reduceMotion ? 0 : elapsed * 2.4
-                let silver = IslandPalette.silver
+                let edgeTint = tint
                 let white = IslandPalette.accent
                 let left: CGFloat = 12
                 let span = max(0, size.width - 2 * left)
@@ -208,9 +210,9 @@ struct MusicTransitionGlow: View {
                 let end = CGPoint(x: left + span, y: centerY)
                 let gradient = Gradient(stops: [
                     .init(color: .clear, location: 0),
-                    .init(color: silver, location: 0.12),
+                    .init(color: edgeTint, location: 0.14),
                     .init(color: white, location: 0.5),
-                    .init(color: silver, location: 0.88),
+                    .init(color: edgeTint, location: 0.86),
                     .init(color: .clear, location: 1)
                 ])
                 let shading = GraphicsContext.Shading.linearGradient(gradient, startPoint: start, endPoint: end)

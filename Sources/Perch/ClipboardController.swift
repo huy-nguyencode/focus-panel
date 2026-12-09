@@ -91,6 +91,7 @@ final class ClipboardController: ObservableObject {
         pasteboard.clearContents()
         guard pasteboard.setString(entry.text, forType: .string) else { return }
         changeCount = pasteboard.changeCount
+        IslandHaptics.perform()
         let entryID = entry.id
         copiedID = entryID
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -103,35 +104,102 @@ final class ClipboardController: ObservableObject {
 
 struct ClipboardPane: View {
     @ObservedObject var clipboard: ClipboardController
-    private let accent = IslandPalette.accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let accent = IslandPalette.clipboardAccent
+
+    private func parsedHexColor(_ raw: String) -> Color? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("#") else { return nil }
+        let hex = String(trimmed.dropFirst())
+        guard (hex.count == 3 || hex.count == 6 || hex.count == 8),
+              hex.allSatisfy({ $0.isHexDigit }),
+              let value = UInt64(hex, radix: 16) else { return nil }
+        if hex.count == 3 {
+            let r = Double((value >> 8) & 0xF) / 15.0
+            let g = Double((value >> 4) & 0xF) / 15.0
+            let b = Double(value & 0xF) / 15.0
+            return Color(red: r, green: g, blue: b)
+        } else if hex.count == 6 {
+            let r = Double((value >> 16) & 0xFF) / 255.0
+            let g = Double((value >> 8) & 0xFF) / 255.0
+            let b = Double(value & 0xFF) / 255.0
+            return Color(red: r, green: g, blue: b)
+        } else {
+            let r = Double((value >> 24) & 0xFF) / 255.0
+            let g = Double((value >> 16) & 0xFF) / 255.0
+            let b = Double((value >> 8) & 0xFF) / 255.0
+            let a = Double(value & 0xFF) / 255.0
+            return Color(red: r, green: g, blue: b, opacity: a)
+        }
+    }
+
+    private func isURL(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://")
+    }
 
     var body: some View {
                 VStack(spacing: 8) {
                     HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(.gray)
+                        Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .medium)).foregroundStyle(accent.opacity(0.85))
                         TextField("Search copies", text: $clipboard.query)
                             .textFieldStyle(.plain).font(IslandType.body).accessibilityLabel("Search clipboard history")
                         Button { clipboard.clear() } label: {
-                            Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(.gray).frame(width: 22, height: 24)
+                            Image(systemName: "trash").font(.system(size: 10.5)).foregroundStyle(IslandPalette.secondary).frame(width: 22, height: 22)
                         }.help("Clear history").accessibilityLabel("Clear clipboard history").disabled(clipboard.entries.isEmpty)
-                    }.frame(height: 24)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
+                    .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.07), lineWidth: 0.5))
                     if clipboard.filtered.isEmpty {
-                        VStack(spacing: 5) {
+                        VStack(spacing: 6) {
+                            Image(systemName: clipboard.query.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                                .font(.system(size: 18, weight: .regular))
+                                .foregroundStyle(accent.opacity(0.85))
                             Text(clipboard.query.isEmpty ? "Copy something to get started" : "No matching copies")
-                                .font(IslandType.body).foregroundStyle(IslandPalette.secondary)
+                                .font(IslandType.body).foregroundStyle(IslandPalette.text.opacity(0.9))
+                            if clipboard.query.isEmpty {
+                                Text("Copied text appears here automatically")
+                                    .font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
+                            }
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 5) {
                                 ForEach(clipboard.filtered) { entry in
+                                    let copied = clipboard.copiedID == entry.id
                                     Button { clipboard.copy(entry) } label: {
-                                        HStack(spacing: 9) {
+                                        HStack(spacing: 8) {
+                                            if let swatch = parsedHexColor(entry.preview) {
+                                                RoundedRectangle(cornerRadius: 3.5)
+                                                    .fill(swatch)
+                                                    .frame(width: 13, height: 13)
+                                                    .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(.white.opacity(0.3), lineWidth: 0.6))
+                                            } else if isURL(entry.preview) {
+                                                Image(systemName: "link")
+                                                    .font(.system(size: 10, weight: .medium))
+                                                    .foregroundStyle(accent.opacity(0.85))
+                                            }
                                             Text(entry.preview).font(IslandType.body).lineSpacing(2).lineLimit(2)
                                                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                                            Image(systemName: clipboard.copiedID == entry.id ? "checkmark" : "doc.on.doc")
-                                                .font(.system(size: 11)).foregroundStyle(clipboard.copiedID == entry.id ? accent : .gray)
+                                            if copied {
+                                                HStack(spacing: 3) {
+                                                    Text("Copied").font(.system(size: 9, weight: .semibold, design: .rounded))
+                                                    Image(systemName: "checkmark")
+                                                        .font(.system(size: 10, weight: .bold))
+                                                        .symbolEffect(.bounce, value: copied && !reduceMotion)
+                                                }
+                                                .foregroundStyle(accent)
+                                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                                            } else {
+                                                Image(systemName: "doc.on.doc")
+                                                    .font(.system(size: 10.5)).foregroundStyle(IslandPalette.secondary)
+                                            }
                                         }.padding(.horizontal, 10).padding(.vertical, 8)
-                                            .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+                                            .background(copied ? accent.opacity(0.14) : .white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+                                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(copied ? accent.opacity(0.38) : .white.opacity(0.05), lineWidth: 0.6))
+                                            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.72), value: copied)
                                     }.help("Copy this text")
                                         .contextMenu {
                                             Button("Copy") { clipboard.copy(entry) }

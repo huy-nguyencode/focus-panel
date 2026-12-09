@@ -179,28 +179,56 @@ final class CalendarController: ObservableObject {
 
 struct HubPane: View {
     @ObservedObject var calendar: CalendarController
-    private let accent = IslandPalette.accent
+    private let accent = IslandPalette.homeAccent
     private var day: DateInterval { calendar.day }
     private var timelineHeight: CGFloat { CalendarTimeline.dayHeight(day) }
+
+    private var scheduleStatus: String {
+        let now = calendar.now
+        let timed = calendar.events.filter { !$0.allDay && $0.end > now }.sorted { $0.start < $1.start }
+        if timed.contains(where: { $0.start <= now && $0.end > now }) {
+            return "Happening now"
+        }
+        if let next = timed.first {
+            let minutes = Int(ceil(next.start.timeIntervalSince(now) / 60))
+            if minutes <= 55 {
+                return "Next in \(max(1, minutes))m"
+            }
+            return "Free until " + next.start.formatted(date: .omitted, time: .shortened)
+        }
+        return calendar.placements.isEmpty ? "Open day" : "Clear rest of day"
+    }
+
+    private func eventColor(for event: CalendarItem) -> Color {
+        let nsColor = NSColor(calibratedRed: event.red, green: event.green, blue: event.blue, alpha: 1)
+        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+        nsColor.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+        let liftedV = min(1.0, max(0.72, v * 1.1))
+        let liftedS = min(0.92, max(0.32, s))
+        return Color(hue: Double(h), saturation: Double(liftedS), brightness: Double(liftedV))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(calendar.now, format: .dateTime.weekday(.wide))
-                        .font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
+                        .font(IslandType.caption).foregroundStyle(accent.opacity(0.9))
                     Text(calendar.now, format: .dateTime.month(.wide).day().year())
                         .font(IslandType.date).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 Spacer()
                 if calendar.loading { ProgressView().controlSize(.mini) }
                 Button { calendar.openCalendar() } label: {
-                    Image(systemName: "calendar").font(.system(size: 14)).foregroundStyle(accent).frame(width: 28, height: 32)
+                    Image(systemName: "calendar").font(.system(size: 14, weight: .medium)).foregroundStyle(accent).frame(width: 28, height: 32)
+                        .background(accent.opacity(0.12), in: Circle())
                 }.help("Open Apple Calendar").accessibilityLabel("Open Apple Calendar")
             }.frame(height: 40)
             if calendar.authorized {
                 HStack(spacing: 6) {
                     Text("Today").font(IslandType.action).foregroundStyle(IslandPalette.secondary)
+                    Circle().fill(accent.opacity(0.7)).frame(width: 3, height: 3)
+                    Text(scheduleStatus).font(IslandType.time).foregroundStyle(accent.opacity(0.9)).lineLimit(1)
                     Spacer(minLength: 0)
                     let allDay = calendar.allDayEvents
                     if !allDay.isEmpty {
@@ -238,7 +266,8 @@ struct HubPane: View {
                 }
             } else {
                 VStack(spacing: 10) {
-                    Image(systemName: "calendar.badge.clock").font(.system(size: 25, weight: .ultraLight)).foregroundStyle(accent)
+                    Image(systemName: "calendar.badge.clock").font(.system(size: 26, weight: .regular)).foregroundStyle(accent)
+                        .shadow(color: accent.opacity(0.35), radius: 8)
                     Text(calendar.denied ? "Calendar access is off" : "Your day, close by")
                         .font(IslandType.title)
                     Text(calendar.denied ? "Enable Focus Panel in System Settings → Privacy & Security → Calendars." : "Connect Apple Calendar to see upcoming events. macOS requests full calendar access; this panel only reads events.")
@@ -247,7 +276,9 @@ struct HubPane: View {
                         if calendar.denied { calendar.openSettings() } else { calendar.connect() }
                     }.font(IslandType.action).foregroundStyle(accent)
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(accent.opacity(0.1), in: Capsule()).disabled(calendar.loading)
+                        .background(accent.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.6))
+                        .disabled(calendar.loading)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.frame(height: 280)
@@ -264,27 +295,27 @@ struct HubPane: View {
                         Text(time, format: .dateTime.hour().minute())
                             .font(IslandType.time).foregroundStyle(IslandPalette.secondary)
                             .frame(width: 49, alignment: .trailing)
-                        Rectangle().fill(.white.opacity(0.07)).frame(height: 0.5)
+                        Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5)
                     }.frame(height: 12).offset(y: max(0, min(timelineHeight - 12, y - 6)))
                 }
                 ForEach(placements) { item in
                     let available = max(0, geometry.size.width - 59)
                     let width = available / CGFloat(item.columns)
-                    let color = IslandPalette.silver
+                    let color = eventColor(for: item.event)
                     Button { calendar.openCalendar() } label: {
                         HStack(spacing: 6) {
-                            Capsule().fill(color).frame(width: 2)
+                            Capsule().fill(color).frame(width: 2.5)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.event.title).font(IslandType.action).lineLimit(item.height >= 48 ? 2 : 1)
-                                if item.height >= 54 {
+                                if item.height >= 48 {
                                     Text(item.event.start, format: .dateTime.hour().minute())
-                                        .font(IslandType.time).foregroundStyle(IslandPalette.secondary)
+                                        .font(IslandType.time).foregroundStyle(color.opacity(0.9))
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }.padding(.horizontal, 6).padding(.vertical, 4)
                             .frame(width: max(1, width - 3), height: max(1, item.height - 2), alignment: .topLeading)
-                            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(0.2), lineWidth: 0.5))
+                            .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.32), lineWidth: 0.6))
                             .clipped().contentShape(Rectangle())
                     }
                     .help(item.event.title + " · " + item.event.start.formatted(date: .abbreviated, time: .shortened) + " – " + item.event.end.formatted(date: .abbreviated, time: .shortened))
@@ -292,8 +323,13 @@ struct HubPane: View {
                     .offset(x: 57 + CGFloat(item.column) * width, y: item.top)
                 }
                 if placements.isEmpty {
-                    VStack(spacing: 5) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "sun.max.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(IslandPalette.focusGlow)
+                            .shadow(color: IslandPalette.focusGlow.opacity(0.4), radius: 8)
                         Text("Nothing scheduled").font(IslandType.title)
+                        Text("Today is wide open").font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
                     }.frame(width: max(0, geometry.size.width - 57), height: timelineHeight)
                         .offset(x: 57)
                 }
@@ -301,9 +337,11 @@ struct HubPane: View {
                     Text(calendar.now, format: .dateTime.hour().minute())
                         .font(IslandType.time)
                         .frame(width: 49, alignment: .trailing)
-                        .background(.black)
-                    Circle().fill(accent).frame(width: 5, height: 5)
-                    Rectangle().fill(accent.opacity(0.85)).frame(height: 1)
+                        .padding(.vertical, 1)
+                        .background(Color(white: 0.06).opacity(0.9), in: Capsule())
+                    Circle().fill(accent).frame(width: 6, height: 6)
+                        .shadow(color: accent.opacity(0.7), radius: 4)
+                    Rectangle().fill(accent.opacity(0.85)).frame(height: 1.2)
                 }
                 .foregroundStyle(accent)
                 .frame(height: 14)

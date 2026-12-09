@@ -6,10 +6,12 @@ private typealias ArtworkState<Value> = SwiftUI.State<Value>
 // Only track identity starts a flip. Artwork loading and playback polling do not.
 struct SongArtworkView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.trackID == rhs.trackID && lhs.artwork === rhs.artwork
+        lhs.trackID == rhs.trackID && lhs.artwork === rhs.artwork && lhs.isPlaying == rhs.isPlaying
     }
     let trackID: String
     let artwork: NSImage?
+    var isPlaying: Bool = true
+    var tint: Color = IslandPalette.musicAccent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ArtworkState private var displayed: NSImage?
     @ArtworkState private var outgoing: NSImage?
@@ -23,8 +25,9 @@ struct SongArtworkView: View, Equatable {
             if started == nil || reduceMotion {
                 cover(displayed)
                     .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
+                    .shadow(color: tint.opacity(isPlaying ? 0.34 : 0.10), radius: isPlaying ? 8 : 3, y: 3)
             } else {
         TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
             let elapsed = started.map { timeline.date.timeIntervalSince($0) } ?? duration
@@ -34,14 +37,16 @@ struct SongArtworkView: View, Equatable {
             let angle = started == nil || reduceMotion ? 0 : firstHalf ? -180 * phase : 180 * (1 - phase)
             cover(started == nil ? displayed : firstHalf ? outgoing : incoming)
                 .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
                 .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
                 .scaleEffect(reduceMotion ? 1 : 1 - 0.04 * sin(.pi * phase))
-                .shadow(color: .black.opacity(started == nil ? 0 : 0.22), radius: 3, y: 2)
+                .shadow(color: tint.opacity(0.32), radius: 6, y: 3)
         }
             }
         }
+        .scaleEffect(reduceMotion ? 1 : (isPlaying ? 1.0 : 0.91))
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.68), value: isPlaying)
         .frame(width: 48, height: 48)
         .accessibilityLabel("Album artwork")
         .onAppear { displayed = artwork; incoming = artwork }
@@ -79,9 +84,9 @@ struct SongArtworkView: View, Equatable {
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
         } else {
             ZStack {
-                IslandPalette.inset
-                Image(systemName: "music.note").font(.system(size: 22, weight: .light))
-                    .foregroundStyle(IslandPalette.accent.opacity(0.8))
+                LinearGradient(colors: [tint.opacity(0.28), IslandPalette.inset], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "music.note").font(.system(size: 20, weight: .medium, design: .rounded))
+                    .foregroundStyle(tint.opacity(0.95))
             }
         }
     }

@@ -307,6 +307,11 @@ final class MusicController: ObservableObject {
     @Published private(set) var duration = 0.0
     @Published private(set) var position = 0.0
     @Published private(set) var artwork: NSImage?
+    @Published private(set) var accentColor: Color? {
+        didSet { themeChanged?(themeColor) }
+    }
+    var themeColor: Color { accentColor ?? IslandPalette.musicAccent }
+    var themeChanged: ((Color) -> Void)?
     @Published private(set) var error: String?
     @Published private(set) var permissionDenied = false
     @Published private(set) var commandPending = false
@@ -494,6 +499,7 @@ final class MusicController: ObservableObject {
         case "next": action = .next
         default: return
         }
+        IslandHaptics.perform()
         send(action)
     }
 
@@ -628,6 +634,9 @@ final class MusicController: ObservableObject {
         if paneVisible && lastArtwork !== snapshot.artwork {
             lastArtwork = snapshot.artwork
             artwork = snapshot.artwork.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+            accentColor = snapshot.artwork.flatMap(ArtworkColorExtractor.dominantColor(from:))
+        } else if snapshot.title.isEmpty && accentColor != nil {
+            accentColor = nil
         }
         if playing != wasPlaying { playbackChanged?(playing) }
         if !playing {
@@ -676,7 +685,7 @@ final class MusicController: ObservableObject {
 struct MusicPane: View {
     @ObservedObject var music: MusicController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let accent = IslandPalette.accent
+    private var tint: Color { music.themeColor }
 
     var body: some View {
         Group {
@@ -699,17 +708,26 @@ struct MusicPane: View {
     private var player: some View {
         VStack(spacing: 11) {
             HStack(spacing: 12) {
-                SongArtworkView(trackID: music.trackID, artwork: music.artwork).equatable()
-                VStack(alignment: .leading, spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(tint.opacity(music.playing ? 0.28 : 0.10))
+                        .frame(width: 56, height: 56)
+                        .blur(radius: 14)
+                        .allowsHitTesting(false)
+                    SongArtworkView(trackID: music.trackID, artwork: music.artwork, isPlaying: music.playing, tint: tint).equatable()
+                }
+                VStack(alignment: .leading, spacing: 4) {
                     Text(music.title).font(IslandType.title).lineLimit(1).help(music.title)
-                    Text(music.artist.isEmpty ? music.album : music.artist).font(IslandType.caption).foregroundStyle(IslandPalette.secondary).lineLimit(1)
+                    Text(music.artist.isEmpty ? music.album : music.artist)
+                        .font(IslandType.caption).foregroundStyle(IslandPalette.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 1) {
                     Button { music.command("favorite") } label: {
                         Image(systemName: music.favorited == true ? "star.fill" : "star")
-                            .font(.system(size: 12))
-                            .foregroundStyle(music.favorited == true ? accent : .gray)
-                            .frame(width: 23, height: 30)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(music.favorited == true ? IslandPalette.favoriteGold : IslandPalette.secondary)
+                            .symbolEffect(.bounce, value: (music.favorited == true) && !reduceMotion)
+                            .frame(width: 24, height: 30)
                     }.disabled(music.favorited == nil)
                         .help(music.favorited == true ? "Remove favorite" : "Favorite song")
                         .accessibilityLabel("Favorite song").accessibilityValue(music.favorited == true ? "On" : "Off")
@@ -719,24 +737,25 @@ struct MusicPane: View {
                                 ProgressView().controlSize(.mini)
                             } else {
                                 Image(systemName: music.inLibrary == true ? "checkmark" : "plus")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(music.inLibrary == true ? accent : .gray)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(music.inLibrary == true ? IslandPalette.successMint : IslandPalette.secondary)
+                                    .symbolEffect(.bounce, value: (music.inLibrary == true) && !reduceMotion)
                             }
-                        }.frame(width: 23, height: 30)
+                        }.frame(width: 24, height: 30)
                     }.disabled(music.libraryActionPending || music.inLibrary != false)
                         .help(music.inLibrary == true ? "In your library" : "Add to library")
                         .accessibilityLabel(music.inLibrary == true ? "In your library" : "Add to library")
                 }
                 Button { music.openMusic() } label: {
-                    Image(systemName: "arrow.up.right").font(.system(size: 11)).foregroundStyle(.gray).frame(width: 24, height: 32)
+                    Image(systemName: "arrow.up.right").font(.system(size: 11)).foregroundStyle(IslandPalette.secondary).frame(width: 24, height: 32)
                 }.help("Open Apple Music")
             }
             HStack(spacing: 20) {
                 Button { music.command("shuffle") } label: {
-                    Image(systemName: "shuffle").font(.system(size: 12))
-                        .foregroundStyle(music.shuffleEnabled ? accent : .gray)
+                    Image(systemName: "shuffle").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(music.shuffleEnabled ? tint : IslandPalette.secondary)
                         .frame(width: 28, height: 28)
-                        .background(music.shuffleEnabled ? accent.opacity(0.1) : .clear, in: Circle())
+                        .background(music.shuffleEnabled ? tint.opacity(0.16) : .clear, in: Circle())
                 }.help(music.shuffleEnabled ? "Turn shuffle off" : "Turn shuffle on")
                     .accessibilityLabel("Shuffle").accessibilityValue(music.shuffleEnabled ? "On" : "Off")
                 Button { music.command("previous") } label: {
@@ -744,8 +763,14 @@ struct MusicPane: View {
                 }.help("Previous track").accessibilityLabel("Previous track")
                 Button { music.command("toggle") } label: {
                     Image(systemName: music.playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .medium)).foregroundStyle(accent)
-                        .frame(width: 36, height: 36).background(accent.opacity(0.1), in: Circle())
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(IslandPalette.accent)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            LinearGradient(colors: [tint.opacity(0.36), tint.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: Circle()
+                        )
+                        .overlay(Circle().strokeBorder(tint.opacity(0.45), lineWidth: 0.8))
+                        .shadow(color: tint.opacity(music.playing ? 0.28 : 0.08), radius: 8, y: 2)
                         .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                 }.help(music.playing ? "Pause music" : "Play music").accessibilityLabel(music.playing ? "Pause music" : "Play music")
                 Button { music.command("next") } label: {
@@ -753,29 +778,35 @@ struct MusicPane: View {
                 }.help("Next track").accessibilityLabel("Next track")
                 Button { music.command("repeat") } label: {
                     Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat")
-                        .font(.system(size: 12))
-                        .foregroundStyle(music.repeatMode == .off ? .gray : accent)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(music.repeatMode == .off ? IslandPalette.secondary : tint)
                         .frame(width: 28, height: 28)
-                        .background(music.repeatMode == .off ? .clear : accent.opacity(0.1), in: Circle())
+                        .background(music.repeatMode == .off ? .clear : tint.opacity(0.16), in: Circle())
                 }.help("Repeat: \(music.repeatMode.label). Click for \(music.repeatMode.next.label.lowercased()).")
                     .accessibilityLabel("Repeat").accessibilityValue(music.repeatMode.label)
             }
             HStack(spacing: 8) {
                 Text(music.elapsedText).frame(minWidth: 34, alignment: .leading)
-                MusicSeekBar(music: music)
+                MusicSeekBar(music: music, tint: tint)
                 Text(music.durationText).frame(minWidth: 34, alignment: .trailing)
             }.font(IslandType.time).foregroundStyle(IslandPalette.secondary)
         }.frame(height: 138)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: tint)
     }
 
     private func emptyState(_ title: String, detail: String, action: String, perform: @escaping () -> Void) -> some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 8) {
+            Image(systemName: "music.note.list")
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(tint)
+                .shadow(color: tint.opacity(0.35), radius: 8)
             Text(title).font(IslandType.title)
-            Text(detail).font(IslandType.body).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            Text(detail).font(IslandType.caption).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             Button(action, action: perform)
-                .font(IslandType.action).foregroundStyle(accent)
-                .padding(.horizontal, 13).padding(.vertical, 7)
-                .background(accent.opacity(0.09), in: Capsule())
+                .font(IslandType.action).foregroundStyle(tint)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(tint.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(tint.opacity(0.28), lineWidth: 0.6))
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -785,22 +816,64 @@ private typealias MusicViewState<Value> = SwiftUI.State<Value>
 // Keep dragging local; send a single Apple event on release, never per pixel.
 private struct MusicSeekBar: View {
     @ObservedObject var music: MusicController
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @MusicViewState private var dragging = false
+    @MusicViewState private var hovering = false
     @MusicViewState private var draft = 0.0
 
+    private var activeFraction: Double {
+        guard music.duration > 0 else { return 0 }
+        let value = dragging ? draft : music.position
+        return min(1, max(0, value / music.duration))
+    }
+
     var body: some View {
-        Slider(value: Binding(
-            get: { dragging ? draft : music.position },
-            set: { draft = $0 }
-        ), in: 0...max(1, music.duration), onEditingChanged: { editing in
-            if editing { draft = music.position; dragging = true }
-            else { dragging = false; music.seek(to: draft) }
-        })
-        .tint(IslandPalette.accent)
-        .controlSize(.mini)
-        .disabled(music.duration <= 0)
+        GeometryReader { geometry in
+            let width = max(1, geometry.size.width)
+            let barHeight: CGFloat = (dragging || hovering) && music.duration > 0 ? 6 : 3.5
+            let fillWidth = max(0, min(width, width * CGFloat(activeFraction)))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.12))
+                    .frame(height: barHeight)
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.85), tint, .white.opacity(0.95)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: fillWidth, height: barHeight)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard music.duration > 0 else { return }
+                        if !dragging { dragging = true }
+                        let fraction = min(1, max(0, Double(value.location.x / width)))
+                        draft = fraction * music.duration
+                    }
+                    .onEnded { value in
+                        guard music.duration > 0 else { dragging = false; return }
+                        let fraction = min(1, max(0, Double(value.location.x / width)))
+                        let target = fraction * music.duration
+                        dragging = false
+                        IslandHaptics.perform(.generic)
+                        music.seek(to: target)
+                    }
+            )
+            .onHover { hovering = $0 }
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: dragging || hovering)
+        }
+        .frame(height: 16)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
-        .help(music.duration > 0 ? "Drag to seek" : "Seeking unavailable for live playback")
+        .accessibilityValue("\(music.elapsedText) of \(music.durationText)")
+        .help(music.duration > 0 ? "Click or drag to seek" : "Seeking unavailable for live playback")
         .onChange(of: music.trackID) { _, _ in dragging = false }
     }
 }
