@@ -27,7 +27,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 xattr -d com.apple.FinderInfo "$APP" 2>/dev/null || true
 # Sign outside File Provider storage, which can re-add FinderInfo during signing.
-sign_stage=$(mktemp -d /private/tmp/macIsland-sign.XXXXXX)
+sign_stage=$(mktemp -d /private/tmp/focus-panel-sign.XXXXXX)
 trap 'rm -rf "$sign_stage"' EXIT
 ditto --norsrc --noextattr "$APP" "$sign_stage/Focus Panel.app"
 codesign --force --sign - "$sign_stage/Focus Panel.app"

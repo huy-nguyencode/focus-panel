@@ -1,6 +1,6 @@
 # Daily use
 
-Open **Focus Panel.app** from the macIsland folder. It runs as a menu-bar accessory without a Dock icon. When idle, hover over the physical notch to open the hidden panel, or choose Open panel from its menu-bar menu. Active music and timers show compact indicators. Pin keeps it open; Collapse closes it. Click and drag any navigation icon left or right to rearrange the views. Icons move as you drag, and the order is remembered between app launches. Reordering preserves the selected view.
+Open **Focus Panel.app** from the project folder. It runs as a menu-bar accessory without a Dock icon. When idle, hover over the physical notch to open the hidden panel, or choose Open panel from its menu-bar menu. Active music and timers show compact indicators. Pin keeps it open; Collapse closes it. Click and drag any navigation icon left or right to rearrange the views. Icons move as you drag, and the order is remembered between app launches. Reordering preserves the selected view.
 
 ## Home and Calendar
 

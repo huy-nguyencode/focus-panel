@@ -1,4 +1,4 @@
-# macIsland
+# Focus Panel
 
 A personal native macOS notch utility with a minimal monochrome interface and a color battery indicator. Current version: **0.7.24**.
 
