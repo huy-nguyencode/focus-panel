@@ -36,9 +36,9 @@ enum TabOrder {
 
     static func destination(initialIndex: Int, translation: Double) -> Int {
         guard translation.isFinite else { return initialIndex }
-        // Icons are 26 points wide, with a 4-point gap. Clamp before integer
+        // Icons are 32 points wide, with a 3-point gap. Clamp before integer
         // conversion, including when the pointer travels far outside the strip.
-        let steps = max(-Double(defaults.count), min(Double(defaults.count), (translation / 30).rounded()))
+        let steps = max(-Double(defaults.count), min(Double(defaults.count), (translation / 35).rounded()))
         return min(defaults.count - 1, max(0, initialIndex + Int(steps)))
     }
 }

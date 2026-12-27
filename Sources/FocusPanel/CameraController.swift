@@ -224,7 +224,7 @@ struct CameraPane: View {
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: ringLight ? "sun.max.fill" : "sun.max")
-                                .font(.system(size: 9))
+                                .font(.system(size: 11))
                             Text("Ring light")
                                 .font(IslandType.time)
                         }

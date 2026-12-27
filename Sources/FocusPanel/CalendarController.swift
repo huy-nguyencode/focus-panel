@@ -25,7 +25,9 @@ private final class CalendarWorker: @unchecked Sendable {
                                     title: String((event.title ?? "Untitled event").prefix(256)),
                                     start: event.startDate, end: event.endDate, allDay: event.isAllDay,
                                     red: Double(color?.redComponent ?? 1), green: Double(color?.greenComponent ?? 0.29),
-                                    blue: Double(color?.blueComponent ?? 0.32))
+                                    blue: Double(color?.blueComponent ?? 0.32),
+                                    location: String((event.location ?? "").prefix(256)),
+                                    calendarName: String((event.calendar.title).prefix(128)))
             }
     }
 }
@@ -41,6 +43,10 @@ final class CalendarController: ObservableObject {
     @Published private(set) var authorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
     @Published private(set) var denied = EKEventStore.authorizationStatus(for: .event) == .denied || EKEventStore.authorizationStatus(for: .event) == .restricted
     @Published private(set) var loading = false
+    // False until today's events have been read since Home was last opened.
+    @Published private(set) var loaded = false
+    @Published var selectedEventID: String?
+    var selectedEvent: CalendarItem? { events.first { $0.id == selectedEventID } }
     private let worker = CalendarWorker()
     private let queue = DispatchQueue(label: "local.personal.calendar", qos: .utility)
     private var timer: Timer?
@@ -76,6 +82,8 @@ final class CalendarController: ObservableObject {
             refreshAgain = false
             if !events.isEmpty { events = [] }
             if loading { loading = false }
+            if loaded { loaded = false }
+            if selectedEventID != nil { selectedEventID = nil }
         }
         if visible {
             refresh()
@@ -129,6 +137,7 @@ final class CalendarController: ObservableObject {
         let currentDay = CalendarTimeline.day(containing: now)
         if currentDay != day {
             day = currentDay
+            loaded = false
             updateLayout()
         }
         let status = EKEventStore.authorizationStatus(for: .event)
@@ -154,6 +163,10 @@ final class CalendarController: ObservableObject {
                 if self.loading { self.loading = false }
                 if self.visible && revision == self.visibilityRevision && self.day == day && EKEventStore.authorizationStatus(for: .event) == .fullAccess {
                     if self.events != events { self.events = events }
+                    if !self.loaded {
+                        self.loaded = true
+                        self.openingRevision += 1 // Reposition now that events are known.
+                    }
                 } else {
                     if EKEventStore.authorizationStatus(for: .event) != .fullAccess { self.authorized = false }
                     if !self.events.isEmpty { self.events = [] }
@@ -183,20 +196,63 @@ struct HubPane: View {
     private var day: DateInterval { calendar.day }
     private var timelineHeight: CGFloat { CalendarTimeline.dayHeight(day) }
 
-    private var scheduleStatus: String {
-        let now = calendar.now
-        let timed = calendar.events.filter { !$0.allDay && $0.end > now }.sorted { $0.start < $1.start }
-        if timed.contains(where: { $0.start <= now && $0.end > now }) {
-            return "Happening now"
-        }
-        if let next = timed.first {
-            let minutes = Int(ceil(next.start.timeIntervalSince(now) / 60))
-            if minutes <= 55 {
-                return "Next in \(max(1, minutes))m"
+    private var headline: CalendarTimeline.Headline {
+        CalendarTimeline.headline(events: calendar.events, now: calendar.now, loaded: calendar.loaded)
+    }
+
+    private var headlineRow: some View {
+        let headline = self.headline
+        let event = calendar.events.first { $0.id == headline.eventID }
+        let color = event.map { eventColor(for: $0) } ?? accent
+        return Button { calendar.selectedEventID = headline.eventID } label: {
+            HStack(spacing: 8) {
+                Capsule().fill(color).frame(width: 3, height: 22)
+                Text(headline.title).font(IslandType.title).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(headline.detail).font(IslandType.time).foregroundStyle(event == nil ? IslandPalette.secondary : IslandPalette.text.opacity(0.85))
+                    .lineLimit(1).fixedSize()
             }
-            return "Free until " + next.start.formatted(date: .omitted, time: .shortened)
+            .padding(.horizontal, 10).frame(height: 36)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         }
-        return calendar.placements.isEmpty ? "Open day" : "Clear rest of day"
+        .disabled(event == nil)
+        .help(event == nil ? headline.detail : headline.title + " · Show details")
+        .accessibilityLabel(headline.title + ", " + headline.detail)
+    }
+
+    private func eventDetails(_ event: CalendarItem) -> some View {
+        let color = eventColor(for: event)
+        let sameDay = Calendar.current.isDate(event.start, inSameDayAs: event.end)
+        let start = event.start.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        let end = event.end.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Capsule().fill(color).frame(width: 3, height: 18)
+                Text(event.title).font(IslandType.title).lineLimit(3).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Label(start + " – " + end, systemImage: "clock")
+            if !event.location.isEmpty {
+                Label { Text(event.location).lineLimit(2).textSelection(.enabled) } icon: { Image(systemName: "mappin.and.ellipse") }
+                    .help(event.location)
+            }
+            if !event.calendarName.isEmpty { Label(event.calendarName, systemImage: "calendar").lineLimit(1) }
+            Spacer(minLength: 0)
+            HStack {
+                Button { calendar.selectedEventID = nil } label: {
+                    Label("Back", systemImage: "chevron.left").frame(height: 28).padding(.trailing, 8)
+                }.keyboardShortcut(.cancelAction).accessibilityLabel("Back to timeline")
+                Spacer()
+                Button { calendar.openCalendar() } label: {
+                    Text("Open Calendar").foregroundStyle(accent).padding(.horizontal, 12).frame(height: 28)
+                        .background(accent.opacity(0.14), in: Capsule())
+                }
+            }.font(IslandType.action)
+        }
+        .font(IslandType.body).foregroundStyle(IslandPalette.text)
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func eventColor(for event: CalendarItem) -> Color {
@@ -212,31 +268,28 @@ struct HubPane: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(calendar.now, format: .dateTime.weekday(.wide))
-                        .font(IslandType.caption).foregroundStyle(accent.opacity(0.9))
+                    HStack(spacing: 5) {
+                        Text(calendar.now, format: .dateTime.weekday(.wide)).foregroundStyle(accent.opacity(0.9)).fixedSize()
+                        let allDay = calendar.allDayEvents.map(\.title)
+                        if !allDay.isEmpty {
+                            Text("· All day: " + allDay.joined(separator: ", ")).foregroundStyle(IslandPalette.secondary)
+                                .lineLimit(1).help(allDay.joined(separator: "\n"))
+                        }
+                    }.font(IslandType.caption)
                     Text(calendar.now, format: .dateTime.month(.wide).day().year())
                         .font(IslandType.date).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 Spacer()
                 if calendar.loading { ProgressView().controlSize(.mini) }
+                BatteryStatusView().padding(.trailing, 4)
                 Button { calendar.openCalendar() } label: {
                     Image(systemName: "calendar").font(.system(size: 14, weight: .medium)).foregroundStyle(accent).frame(width: 28, height: 32)
                         .background(accent.opacity(0.12), in: Circle())
                 }.help("Open Apple Calendar").accessibilityLabel("Open Apple Calendar")
             }.frame(height: 40)
             if calendar.authorized {
-                HStack(spacing: 6) {
-                    Text("Today").font(IslandType.action).foregroundStyle(IslandPalette.secondary)
-                    Circle().fill(accent.opacity(0.7)).frame(width: 3, height: 3)
-                    Text(scheduleStatus).font(IslandType.time).foregroundStyle(accent.opacity(0.9)).lineLimit(1)
-                    Spacer(minLength: 0)
-                    let allDay = calendar.allDayEvents
-                    if !allDay.isEmpty {
-                        Text("All day · " + allDay.map(\.title).joined(separator: ", "))
-                            .font(IslandType.caption).foregroundStyle(IslandPalette.secondary).lineLimit(1)
-                            .help(allDay.map(\.title).joined(separator: "\n"))
-                    }
-                }.frame(height: 16)
+                headlineRow
+                ZStack {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
                         ZStack(alignment: .topLeading) {
@@ -244,26 +297,31 @@ struct HubPane: View {
                             // A real layout position is required for scrollTo;
                             // an offset on a painted overlay is not a scroll anchor.
                             VStack(spacing: 0) {
-                                Color.clear.frame(height: max(0, min(timelineHeight - 14,
-                                    CalendarTimeline.currentTimeOffset(calendar.now, day: day) - 7)))
-                                Color.clear.frame(height: 14).id("current-time")
+                                Color.clear.frame(height: CalendarTimeline.openingOffset(
+                                    now: calendar.now, day: day, placements: calendar.placements))
+                                Color.clear.frame(height: 14).id("opening-position")
                             }
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                         }
                     }
                     .scrollIndicators(.hidden)
-                    .frame(height: 204)
+                    .frame(height: CalendarTimeline.viewportHeight)
                     .task(id: calendar.openingRevision) {
                         // Wait for the opening layout before positioning. Also
                         // runs on reopen when SwiftUI keeps the Hub mounted.
                         await Task.yield()
                         guard !Task.isCancelled else { return }
-                        proxy.scrollTo("current-time", anchor: .top)
+                        proxy.scrollTo("opening-position", anchor: .top)
                     }
-                    .onChange(of: day.start) { _, _ in proxy.scrollTo("current-time", anchor: .top) }
+                    .onChange(of: day.start) { _, _ in proxy.scrollTo("opening-position", anchor: .top) }
                     .accessibilityLabel("Today's calendar timeline, scroll through the day")
                 }
+                .opacity(calendar.selectedEvent == nil ? 1 : 0)
+                .allowsHitTesting(calendar.selectedEvent == nil)
+                .accessibilityHidden(calendar.selectedEvent != nil)
+                if let event = calendar.selectedEvent { eventDetails(event).transition(.opacity) }
+                }.frame(height: CalendarTimeline.viewportHeight)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "calendar.badge.clock").font(.system(size: 26, weight: .regular)).foregroundStyle(accent)
@@ -289,27 +347,27 @@ struct HubPane: View {
             let placements = calendar.placements
             ZStack(alignment: .topLeading) {
                 ForEach(0...Int(day.duration / 3600), id: \.self) { index in
-                    let y = CGFloat(index) * 68
+                    let y = CGFloat(index) * CalendarTimeline.hourHeight
                     let time = day.start.addingTimeInterval(Double(index) * 3600)
                     HStack(spacing: 8) {
                         Text(time, format: .dateTime.hour().minute())
                             .font(IslandType.time).foregroundStyle(IslandPalette.secondary)
-                            .frame(width: 49, alignment: .trailing)
+                            .lineLimit(1).frame(width: 56, alignment: .trailing)
                         Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5)
                     }.frame(height: 12).offset(y: max(0, min(timelineHeight - 12, y - 6)))
                 }
                 ForEach(placements) { item in
-                    let available = max(0, geometry.size.width - 59)
+                    let available = max(0, geometry.size.width - 66)
                     let width = available / CGFloat(item.columns)
                     let color = eventColor(for: item.event)
-                    Button { calendar.openCalendar() } label: {
+                    Button { calendar.selectedEventID = item.id } label: {
                         HStack(spacing: 6) {
                             Capsule().fill(color).frame(width: 2.5)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.event.title).font(IslandType.action).lineLimit(item.height >= 48 ? 2 : 1)
                                 if item.height >= 48 {
                                     Text(item.event.start, format: .dateTime.hour().minute())
-                                        .font(IslandType.time).foregroundStyle(color.opacity(0.9))
+                                        .font(IslandType.time).foregroundStyle(IslandPalette.text.opacity(0.75))
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }.padding(.horizontal, 6).padding(.vertical, 4)
@@ -320,9 +378,9 @@ struct HubPane: View {
                     }
                     .help(item.event.title + " · " + item.event.start.formatted(date: .abbreviated, time: .shortened) + " – " + item.event.end.formatted(date: .abbreviated, time: .shortened))
                     .accessibilityLabel(item.event.title + ", " + item.event.start.formatted(date: .abbreviated, time: .shortened) + " to " + item.event.end.formatted(date: .abbreviated, time: .shortened))
-                    .offset(x: 57 + CGFloat(item.column) * width, y: item.top)
+                    .offset(x: 64 + CGFloat(item.column) * width, y: item.top)
                 }
-                if placements.isEmpty {
+                if calendar.loaded && placements.isEmpty {
                     VStack(spacing: 6) {
                         Image(systemName: "sun.max.fill")
                             .font(.system(size: 20))
@@ -330,13 +388,13 @@ struct HubPane: View {
                             .shadow(color: IslandPalette.focusGlow.opacity(0.4), radius: 8)
                         Text("Nothing scheduled").font(IslandType.title)
                         Text("Today is wide open").font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
-                    }.frame(width: max(0, geometry.size.width - 57), height: timelineHeight)
-                        .offset(x: 57)
+                    }.frame(width: max(0, geometry.size.width - 64), height: 72)
+                        .offset(x: 64, y: CalendarTimeline.emptyMessageTop(now: calendar.now, day: day, messageHeight: 72))
                 }
                 HStack(spacing: 4) {
                     Text(calendar.now, format: .dateTime.hour().minute())
                         .font(IslandType.time)
-                        .frame(width: 49, alignment: .trailing)
+                        .lineLimit(1).frame(width: 56, alignment: .trailing)
                         .padding(.vertical, 1)
                         .background(Color(white: 0.06).opacity(0.9), in: Capsule())
                     Circle().fill(accent).frame(width: 6, height: 6)

@@ -13,10 +13,10 @@ enum IslandPalette {
     static let homeAccent = Color(red: 0.42, green: 0.76, blue: 1.0)
     static let focusAccent = Color(red: 1.0, green: 0.54, blue: 0.36)
     static let focusGlow = Color(red: 1.0, green: 0.78, blue: 0.42)
-    static let shelfAccent = Color(red: 1.0, green: 0.78, blue: 0.35)
+    static let shelfAccent = Color(red: 0.74, green: 0.64, blue: 1.0)
     static let musicAccent = Color(red: 1.0, green: 0.44, blue: 0.58)
     static let clipboardAccent = Color(red: 0.34, green: 0.88, blue: 0.68)
-    static let cameraAccent = Color(red: 0.38, green: 0.84, blue: 0.96)
+    static let cameraAccent = Color(red: 0.80, green: 0.92, blue: 0.38)
 
     // Semantic highlights
     static let favoriteGold = Color(red: 1.0, green: 0.80, blue: 0.28)
@@ -105,6 +105,6 @@ enum IslandType {
     static let title = Font.system(size: 13.5, weight: .semibold, design: .rounded)
     static let body = Font.system(size: 11.5, design: .rounded)
     static let action = Font.system(size: 11, weight: .semibold, design: .rounded)
-    static let caption = Font.system(size: 10.5, design: .rounded)
-    static let time = Font.system(size: 9.5, weight: .medium, design: .rounded).monospacedDigit()
+    static let caption = Font.system(size: 11, design: .rounded)
+    static let time = Font.system(size: 11, weight: .medium, design: .rounded).monospacedDigit()
 }

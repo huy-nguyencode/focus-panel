@@ -38,6 +38,45 @@ import Foundation
             precondition(CalendarTimeline.currentTimeOffset(day.start, day: day) == 0)
             precondition(CalendarTimeline.currentTimeOffset(day.end, day: day) == CalendarTimeline.dayHeight(day))
         }
-        print("Calendar checks passed: today boundaries, DST, current-time position; rolling window, ongoing/overlapping events, clipping, short events, all-day separation and midnight.")
+        let noon = calendar.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 12))!
+        let today = CalendarTimeline.day(containing: noon, calendar: calendar)
+        let height = CalendarTimeline.dayHeight(today)
+        func meeting(_ title: String, _ start: Double, _ end: Double) -> CalendarItem {
+            CalendarItem(id: title, title: title, start: noon.addingTimeInterval(start * 60), end: noon.addingTimeInterval(end * 60),
+                         allDay: false, red: 1, green: 0, blue: 0)
+        }
+        func opening(_ events: [CalendarItem], now: Date) -> Double {
+            CalendarTimeline.openingOffset(now: now, day: today, placements:
+                CalendarTimeline.placements(events, start: today.start, height: height, window: today.duration))
+        }
+        let nowLine = CalendarTimeline.currentTimeOffset(noon, day: today)
+        precondition(opening([], now: noon) == nowLine - 7, "A free moment opens at the current time")
+        precondition(opening([meeting("Later", 60, 90)], now: noon) == nowLine - 7)
+        let running = opening([meeting("Standup", -30, 30)], now: noon)
+        precondition(running <= nowLine - CalendarTimeline.hourHeight / 2 && nowLine - running < CalendarTimeline.viewportHeight, "A running meeting's title and the time line are both visible")
+        let backToBack = CalendarTimeline.placements([meeting("First", 0, 30), meeting("Second", 30, 60)],
+                                                     start: today.start, height: height, window: today.duration)
+        precondition(backToBack.allSatisfy { $0.columns == 1 }, "Back-to-back half-hour meetings stack in one column")
+        precondition(opening([meeting("Workshop", -300, 60)], now: noon) == nowLine - 7, "A distant start must not push the time line out of view")
+        for minutes in stride(from: 0.0, through: today.duration / 60, by: 1) {
+            let now = today.start.addingTimeInterval(minutes * 60)
+            let current = CalendarTimeline.currentTimeOffset(now, day: today)
+            let scroll = min(opening([], now: now), height - CalendarTimeline.viewportHeight)
+            let top = CalendarTimeline.emptyMessageTop(now: now, day: today, messageHeight: 72)
+            precondition(top >= scroll && top + 72 <= scroll + CalendarTimeline.viewportHeight, "The empty-day message is visible at any time")
+            precondition(top > current || top + 72 < current, "The time line must not cross the message")
+        }
+        func headline(_ events: [CalendarItem], loaded: Bool = true) -> CalendarTimeline.Headline {
+            CalendarTimeline.headline(events: events, now: noon, loaded: loaded)
+        }
+        precondition(headline([], loaded: false).title == "Loading…", "Never claim an open day before events load")
+        precondition(headline([]).title == "Open day" && headline([]).eventID == nil)
+        let current = headline([meeting("Workshop", -300, 60), meeting("Standup", -30, 30)])
+        precondition(current.title == "Standup" && current.eventID == "Standup" && current.detail.hasPrefix("Now") && current.detail.hasSuffix("1 more now"))
+        let next = headline([meeting("Next", 10, 30), meeting("Later", 90, 120)])
+        precondition(next.title == "Next" && next.detail.hasPrefix("In 10 min"))
+        precondition(headline([meeting("Later", 90, 120)]).detail.hasPrefix("Next · "))
+        precondition(headline([meeting("Done", -60, -30)]).title == "Clear rest of day")
+        print("Calendar checks passed: opening position, empty-day message, headline, today boundaries, DST, current-time position; rolling window, ongoing/overlapping events, clipping, short events, all-day separation and midnight.")
     }
 }

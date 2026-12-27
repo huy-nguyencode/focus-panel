@@ -23,6 +23,23 @@ import AppKit
         precondition(store.entries.first?.text == longText, "Limit measures UTF-8 bytes, not characters")
         for index in 0..<40 { store.record("entry \(index)") }
         precondition(store.entries.count == 30 && store.entries.first?.text == "entry 39" && store.entries.last?.text == "entry 10", "History must evict oldest entries")
+        let kept = store.entries.last!
+        store.togglePin(kept.id)
+        precondition(store.entries.first?.id == kept.id && store.entries[1].text == "entry 39", "Pinned copies move to the top")
+        for index in 40..<80 { store.record("entry \(index)") }
+        precondition(store.entries.count == 30 && store.entries.first?.id == kept.id, "Pinned copies are never evicted")
+        store.record(kept.text)
+        precondition(store.entries.first?.text == kept.text && store.entries.first?.pinned == true, "Copying a pinned text again keeps the pin")
+        let beforeClear = store.entries
+        store.clearUnpinned()
+        precondition(store.entries.map(\.text) == [kept.text], "Clear keeps pinned copies")
+        store.record("after clear"); store.record("entry 79")
+        store.restore(beforeClear.filter { !$0.pinned })
+        precondition(store.entries.count == 30 && store.entries.prefix(4).map(\.text) == [kept.text, "entry 79", "after clear", "entry 78"],
+                     "Undo keeps newer copies first, without duplicates")
+        for entry in store.entries { if !entry.pinned { store.togglePin(entry.id) } }
+        precondition(store.entries.filter(\.pinned).count == ClipboardStore.pinLimit && !store.canPin, "Pins are bounded")
+        precondition(ClipboardEntry(id: UUID(), text: "\n\n  two\n words ", date: Date()).line == "two words")
         store.clear()
         precondition(store.entries.isEmpty)
 
@@ -61,6 +78,10 @@ import AppKit
         board.clearContents(); board.setString("next automatic copy", forType: .string)
         controller.poll()
         precondition(controller.entries.first?.text == "next automatic copy", "Automatic capture must continue after clearing history")
-        print("Clipboard checks passed: bounded history, private markers, exact copy-back, automatic capture, search, and clear. Used an isolated test pasteboard.")
+        controller.clear()
+        precondition(controller.entries.isEmpty && controller.canUndoClear)
+        controller.undoClear()
+        precondition(controller.entries.first?.text == "next automatic copy" && !controller.canUndoClear, "Undo restores cleared copies once")
+        print("Clipboard checks passed: pins, undo, bounded history, private markers, exact copy-back, automatic capture, search, and clear. Used an isolated test pasteboard.")
     }
 }

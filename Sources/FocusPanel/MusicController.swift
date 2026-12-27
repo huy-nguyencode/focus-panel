@@ -748,7 +748,7 @@ struct MusicPane: View {
                 }
                 Button { music.openMusic() } label: {
                     Image(systemName: "arrow.up.right").font(.system(size: 11)).foregroundStyle(IslandPalette.secondary).frame(width: 24, height: 32)
-                }.help("Open Apple Music")
+                }.help("Open Apple Music").accessibilityLabel("Open Apple Music")
             }
             HStack(spacing: 20) {
                 Button { music.command("shuffle") } label: {
@@ -873,6 +873,13 @@ private struct MusicSeekBar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
         .accessibilityValue("\(music.elapsedText) of \(music.durationText)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: music.seek(to: music.position + 10)
+            case .decrement: music.seek(to: music.position - 10)
+            @unknown default: break
+            }
+        }
         .help(music.duration > 0 ? "Click or drag to seek" : "Seeking unavailable for live playback")
         .onChange(of: music.trackID) { _, _ in dragging = false }
     }

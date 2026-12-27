@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Perch",
+    name: "FocusPanel",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "Perch", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("ScriptingBridge"), .linkedFramework("EventKit"), .linkedFramework("AVFoundation")])]
+    targets: [.executableTarget(name: "FocusPanel", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("ScriptingBridge"), .linkedFramework("EventKit"), .linkedFramework("AVFoundation")])]
 )
